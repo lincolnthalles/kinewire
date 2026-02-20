@@ -40,9 +40,9 @@
 
 ## 7. Reliability & Lifecycle
 
-- [ ] 7.1 Add graceful shutdown handling (stop loops, unclaim device, destroy nodes) (`PW-3`)
-- [ ] 7.2 Add device hot-unplug detection and automatic reconnect/reinitialize behavior (`PW-3`, `USB-4`)
-- [ ] 7.3 Define and implement frame drop policy under backpressure (prefer fresh frames) (`USB-5`, `PW-2`)
+- [x] 7.1 Add graceful shutdown handling (stop loops, unclaim device, destroy nodes) (`PW-3`)
+- [x] 7.2 Add device hot-unplug detection and automatic reconnect/reinitialize behavior (`PW-3`, `USB-4`)
+- [x] 7.3 Define and implement frame drop policy under backpressure (prefer fresh frames) (`USB-5`, `PW-2`)
 
 ## 8. Verification
 

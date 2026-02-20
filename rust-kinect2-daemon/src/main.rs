@@ -8,6 +8,9 @@ pub mod protocol;
 pub mod pw;
 pub mod usb;
 
+/// How long to wait before retrying after a disconnect (seconds).
+const RECONNECT_DELAY_SECS: u64 = 3;
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -19,30 +22,64 @@ async fn main() -> Result<()> {
 
     info!("Kinect V2 Daemon Starting...");
 
-    let mut kinect = match usb::KinectDevice::connect().await {
-        Ok(d) => d,
-        Err(e) => {
-            tracing::error!("Could not connect to Kinect V2: {}", e);
-            return Ok(());
+    // Start the PipeWire color source node once — it persists across reconnects.
+    let color_source = pw::ColorSource::start("kinect2-color")?;
+    info!("PipeWire color node 'kinect2-color' started");
+
+    // Use a cancellation flag shared between the reconnect loop and the
+    // SIGINT handler.
+    let shutdown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let shutdown_ctrl_c = shutdown.clone();
+
+    // Spawn a task that sets the flag and sends a signal when Ctrl-C fires.
+    tokio::spawn(async move {
+        let _ = signal::ctrl_c().await;
+        info!("Ctrl-C received — shutting down after current frame...");
+        shutdown_ctrl_c.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+
+    loop {
+        if shutdown.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
         }
-    };
+
+        match run_device_session(&color_source, &shutdown).await {
+            Ok(()) => {
+                // Normal exit (shutdown requested).
+                break;
+            }
+            Err(e) => {
+                tracing::warn!("Device session ended: {}. Retrying in {}s...", e, RECONNECT_DELAY_SECS);
+                // Drop session resources before waiting.
+                tokio::time::sleep(std::time::Duration::from_secs(RECONNECT_DELAY_SECS)).await;
+            }
+        }
+    }
+
+    info!("Goodbye.");
+    Ok(())
+}
+
+/// Connect to the device, stream until an error or shutdown is requested.
+///
+/// Returns `Ok(())` on clean shutdown, `Err` on device disconnect/error so the
+/// caller can retry.
+async fn run_device_session(
+    color_source: &pw::ColorSource,
+    shutdown: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<()> {
+    let mut kinect = usb::KinectDevice::connect().await?;
+    info!("Connected to Kinect V2");
 
     // Reset any residual streaming state from previous runs.
     let _ = kinect.stop_color().await;
     let _ = kinect.stop_depth().await;
 
-    // Read factory calibration before streaming.
+    // Read factory calibration.
     match kinect.read_calibration().await {
-        Ok(cal) => {
-            let json = serde_json::to_string_pretty(&cal)?;
-            info!("Calibration:\n{}", json);
-        }
+        Ok(cal) => info!("Calibration: depth fx={:.1} color f={:.1}", cal.depth.fx, cal.color.f),
         Err(e) => tracing::warn!("Could not read calibration: {}", e),
     }
-
-    // Start the PipeWire color source node.
-    let color_source = pw::ColorSource::start("kinect2-color")?;
-    info!("PipeWire color node 'kinect2-color' started");
 
     // Start device streams.
     kinect.start_color().await?;
@@ -50,43 +87,52 @@ async fn main() -> Result<()> {
     kinect.start_depth().await?;
     info!("Depth stream started");
 
-    // Spin up async color bulk-read loop.
     let mut color_rx = kinect.start_color_loop()?;
     let mut color_parser = parser::color::ColorParser::new();
-
-    info!("Running — press Ctrl-C to stop");
+    info!("Running — Ctrl-C to stop");
 
     loop {
-        tokio::select! {
-            // Receive the next raw USB bulk packet.
-            Some(pkt) = color_rx.recv() => {
+        if shutdown.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
+        }
+
+        // Poll with a short timeout so we can check the shutdown flag regularly.
+        match tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            color_rx.recv(),
+        )
+        .await
+        {
+            Ok(Some(pkt)) => {
                 if let Some(jpeg) = color_parser.push(&pkt) {
                     tracing::debug!(
-                        "Color JPEG frame {} — {} bytes",
+                        "Frame {} — {} bytes",
                         color_parser.frames_completed,
-                        jpeg.len(),
+                        jpeg.len()
                     );
-                    // Non-blocking: drop frame if the PW thread is behind.
+                    // Non-blocking: drop if PW is behind.
                     let _ = color_source.frame_tx.try_send(jpeg);
                 }
             }
-            // Graceful shutdown on SIGINT / Ctrl-C.
-            _ = signal::ctrl_c() => {
-                info!("Shutting down...");
-                break;
+            Ok(None) => {
+                // Channel closed — camera disconnected.
+                anyhow::bail!("Color frame channel closed (device disconnected)");
+            }
+            Err(_timeout) => {
+                // No packet in 100 ms — loop to check shutdown flag.
             }
         }
     }
 
     info!(
-        "Captured {} JPEG frames ({} dropped).",
+        "Session complete: {} JPEG frames, {} dropped.",
         color_parser.frames_completed,
         color_parser.frames_dropped,
     );
 
-    kinect.stop_color().await?;
-    kinect.stop_depth().await?;
-    info!("Streams stopped. Goodbye.");
+    let _ = kinect.stop_color().await;
+    let _ = kinect.stop_depth().await;
+    info!("Streams stopped");
 
     Ok(())
 }
