@@ -10,6 +10,7 @@ Moving the driver to a **Rust user-space daemon** represents a modern, safe, and
 - **USB Communication**: The daemon will use safe Rust bindings (e.g., `nusb`) to claim the Kinect V2 USB interfaces, send control commands, and receive isochronous/bulk transfers.
 - **Video Delivery**: The daemon will integrate with PipeWire to expose the parsed Color and Depth streams as standard camera nodes.
 - **Calibration Data**: Custom parameters (intrinsics, extrinsics, P0 tables) previously exposed via private IOCTLs will be attached as metadata properties on the PipeWire nodes, making them globally accessible to any authorized client.
+- **Delivery Strategy**: Work will be executed in a risk-first progression: prove USB/stream feasibility early, then harden parser reliability and reconnect behavior, then optimize transport and integration.
 
 ## Capabilities
 
@@ -26,3 +27,4 @@ Moving the driver to a **Rust user-space daemon** represents a modern, safe, and
 
 - **Users**: Users will run a user-space daemon instead of loading a kernel module. No need for DKMS or custom `modprobe` configuration.
 - **Applications**: Applications relying on the private IOCTLs of the `gspca` driver will need to be updated to read properties from the PipeWire node instead. Ordinary webcam applications (browsers, OBS) will see the Kinect V2 seamlessly without needing `v4l2loopback`.
+- **Validation Expectations**: Completion requires proving stable dual-stream operation, reconnect recovery after unplug/replug, and correct metadata publication through PipeWire properties.

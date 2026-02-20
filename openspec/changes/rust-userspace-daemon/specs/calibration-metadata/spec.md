@@ -1,6 +1,6 @@
 ## ADDED Requirements
 
-### Requirement: Read Device Calibration
+### Requirement CAL-1: Read Device Calibration
 
 The daemon MUST read the factory calibration parameters (intrinsics, extrinsics, P0 tables) from the device upon initialization.
 
@@ -9,7 +9,7 @@ The daemon MUST read the factory calibration parameters (intrinsics, extrinsics,
 - **WHEN** the device is claimed
 - **THEN** the daemon sends `KCMD_READ_DATA_PAGE` requests corresponding to the color, depth, and P0 table parameters.
 
-### Requirement: PipeWire Property Exposure
+### Requirement CAL-2: PipeWire Property Exposure
 
 The daemon MUST expose the retrieved calibration parameters as readable string properties (e.g., JSON objects) attached to the PipeWire camera nodes.
 
