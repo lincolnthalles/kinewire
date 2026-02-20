@@ -13,3 +13,5 @@ build/*
 !.opencode/*
 !openspec/*
 target
+
+ref_libfreenect2

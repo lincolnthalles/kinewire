@@ -2,7 +2,7 @@
 
 ## What we did
 
-1. Scaffolded `rust-kinect2-daemon` using `nusb` and `tokio`.
+1. Scaffolded `kinewire` using `nusb` and `tokio`.
 2. Implemented device discovery finding Vendor ID `0x045e` and Product IDs `0x02d8` / `0x02c4`.
 3. Added robust interface claiming logic for `nusb` (detaching kernel drivers automatically on Linux).
 4. Implemented USB `PktRequest` structure according to the legacy gspca driver (`KCMD_SET_STREAMING`, `KCMD_START_DEPTH`).

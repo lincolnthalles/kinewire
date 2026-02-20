@@ -1,7 +1,7 @@
 ## 1. Setup & Foundations
 
 - [x] 1.1 Move existing C source code to `legacy_dkms/src` to keep it available as a reference (`REF-1`)
-- [x] 1.2 Scaffold new Rust project `rust-kinect2-daemon` (`INFRA-1`)
+- [x] 1.2 Scaffold new Rust project `kinewire` (`INFRA-1`)
 - [x] 1.3 Add dependencies: `nusb`, `pipewire` (or `lamco-pipewire`), `tokio`, `anyhow`, `tracing`, `serde` (`INFRA-2`)
 
 ## 2. Feasibility Spike (Risk-First)
