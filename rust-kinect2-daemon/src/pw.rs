@@ -72,11 +72,13 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
         &core,
         node_name,
         properties! {
-            *pw::keys::MEDIA_TYPE    => "Video",
-            *pw::keys::MEDIA_CATEGORY => "Capture",
-            *pw::keys::MEDIA_ROLE    => "Camera",
-            *pw::keys::NODE_NAME     => node_name,
-            *pw::keys::NODE_DESCRIPTION => "Kinect V2 Color Camera",
+            *pw::keys::MEDIA_TYPE        => "Video",
+            *pw::keys::MEDIA_CATEGORY    => "Capture",
+            *pw::keys::MEDIA_ROLE        => "Camera",
+            *pw::keys::NODE_NAME         => node_name,
+            *pw::keys::NODE_DESCRIPTION  => "Kinect V2 Color Camera",
+            // OBS and other PW clients discover camera sources via Video/Source.
+            "media.class"                => "Video/Source",
         },
     )
     .map_err(|e| anyhow::anyhow!("PW stream: {}", e))?;
@@ -148,8 +150,8 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
     stream
         .connect(
             spa::utils::Direction::Output,
-            None, // no fixed target — clients connect to us
-            pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS,
+            None,
+            pw::stream::StreamFlags::MAP_BUFFERS,
             &mut params,
         )
         .map_err(|e| anyhow::anyhow!("PW stream connect: {}", e))?;
