@@ -173,7 +173,7 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
                     width: 1920,
                     pitch: stride,
                     height: 1080,
-                    format: turbojpeg::PixelFormat::BGRA,
+                    format: turbojpeg::PixelFormat::BGRX,
                 };
                 if let Err(e) = user_data.decompressor.decompress(&frame, img) {
                     tracing::error!("JPEG decode error: {}", e);
@@ -221,24 +221,10 @@ fn build_format_pod() -> anyhow::Result<Vec<u8>> {
         pw::spa::param::ParamType::EnumFormat,
         property!(FP::MediaType,    Id, MediaType::Video),
         property!(FP::MediaSubtype, Id, MediaSubtype::Raw),
-        // Use fixed BGRA scalar. BGRA is the standard 32-bit unpack target for V4L2
-        property!(FP::VideoFormat,  Id, VideoFormat::BGRA),
-        // Frame size choice enum
-        property!(FP::VideoSize,
-            Choice,
-            Enum,
-            Rectangle,
-            Rectangle { width: 1920, height: 1080 },
-            Rectangle { width: 1920, height: 1080 }
-        ),
-        // Framerate choice enum
-        property!(FP::VideoFramerate,
-            Choice,
-            Enum,
-            Fraction,
-            Fraction { num: 30, denom: 1 },
-            Fraction { num: 30, denom: 1 }
-        )
+        // Use fixed BGRx scalar (ignores alpha channel) to avoid blending issues in OBS
+        property!(FP::VideoFormat,  Id, VideoFormat::BGRx),
+        property!(FP::VideoSize, Rectangle, Rectangle { width: 1920, height: 1080 }),
+        property!(FP::VideoFramerate, Fraction, Fraction { num: 30, denom: 1 })
     );
 
     let bytes = PodSerializer::serialize(
