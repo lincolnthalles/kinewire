@@ -1,70 +1,93 @@
-# Kinect v2 Rust Userspace Daemon - Feasibility Spike Summary
+# Session Summary: Debugging PipeWire & USB Initialization
 
-## Objective
+## Current Status
 
-Port the initialization and command sequence logic from the legacy `gspca` in-kernel C driver (`legacy_dkms/src/kinect2.c`) to a modern Rust userspace daemon using the `nusb` crate, and verify if we can start the color/depth streams.
+The daemon successfully connects to PipeWire and captures USB data from the Kinect V2, but the stream remains in a `Paused` state, and hardware indicators (LED, IR array) are not initializing correctly.
 
-## Discoveries & Current Status
+## Key Findings
 
-### 1. Device Discovery & Interface Claiming (Success)
+### 1. PipeWire Stream Logic
 
-* The Rust daemon successfully discovers the Kinect v2 sensor (`045e:02c4` / `02d8`).
-* It successfully detaches the kernel driver and claims the necessary USB interfaces (Interface 0 for Color/Control, Interface 1 for Depth).
-* Retrieving device descriptors and endpoint information works as expected.
+* **Node Collision**: A persistent `v4l2` node (id 106) was shadowing our daemon's stream. By removing `object.path`, the daemon now creates unique nodes (e.g., id 118).
+* **Process Driving**: The node was stuck in `Paused` because PipeWire requires a driver.
+  * Added the `DRIVER` and `RT_PROCESS` flags.
+  * Implemented a 30fps timer in `pw.rs` that calls `trigger_process()` every 33ms.
+  * Enabled the `v0_3_34` feature in `Cargo.toml` to access `trigger_process()`.
+* **Adapter Wrapping**: Discovered that `node.driver = "true"` property caused PipeWire to wrap our node in a `libspa-videoconvert` adapter, which interfered with state transitions. This has been removed.
 
-### 2. Command Packet Construction (Success)
+### 2. GStreamer Debugging
 
-* We implemented the `PktRequest` structure to mirror the C driver exactly.
-* We verified the byte-level construction of the initialization packets. For example, the `KCMD_SET_STREAMING` packet to start the color stream produces exactly the 24 bytes expected:
-    `[09, 20, 02, 06, 00, 00, 00, 00, 00, 00, 00, 00, 2b, 00, 00, 00, 00, 00, 00, 00, 01, 00, 00, 00]`
-* This matches the Little-Endian formatting and sizes of the struct sent by `gspca`.
+* **Property Names**: Corrected `gst-launch-1.0` syntax. `pipewiresrc` uses `path` or `target-object`, not `node-id`.
+* **Link Failure**: Even when targeting the correct node ID/Serial, GStreamer fails to pull the stream into a `Streaming` state, likely due to the device not being in the expected hardware mode.
 
-### 3. Bulk OUT Transfers (Failure / Blocked)
+### 3. USB Initialization (New Focus)
 
-* When attempting to send this `PktRequest` over the `0x02` Bulk OUT endpoint using `nusb`'s asynchronous transfer submission, the transfer hangs and eventually times out.
-* The same timeout occurs regardless of the command being sent (e.g., `KCMD_READ_DATA_PAGE` also times out).
+* **Incomplete Handshake**: Research into `libfreenect2` revealed our daemon skips critical USB 3.0 initialization steps:
+  * Binary/Vendor control transfers for Link Power Management (SEL, U1/U2 enable).
+  * Setting `alt_setting = 1` on the IR interface (Interface 1).
+  * Proper sequencing of firmware-specific setup commands.
+* **Hardware Symptoms**: The white LED remains off, and the IR array does not light up consistently, confirming the device isn't fully "woken up."
 
-### 4. Mitigation Attempts & Findings
+## Next Steps
 
-To isolate the cause of the timeout, several approaches were tested mirroring potential kernel-level USB setup steps:
+1. **Refine USB Initialization**: Implement the missing `libusb` (nusb) control transfers identified in `libfreenect2`'s `usb_control.cpp`.
+2. **IR Interface Setup**: Ensure Interface 1 is correctly set to its active alternate setting.
+3. **LED Control**: Locate and implement the specific command to enable the status LED as a heartbeat/init indicator.
+4. **Re-verify PipeWire**: Once hardware is stable, re-test the GStreamer/OBS link.
 
-* **Alternate Settings:** The C driver's framework calls `usb_set_interface(..., 0)`. Doing this in `nusb` via `intf_color.set_alt_setting(0)` causes the initial OUT transfer to immediately fail with a **"hardware fault or protocol violation"** instead of timing out.
-* **Device Reset:** Invoking a full `device.reset()` prior to claiming the interface did not resolve the timeout.
-* **Clear Halt:** Explicitly calling `ep_out.clear_halt()` before the transfer had no effect.
-* **Control Transfers:** Sending the `USB_REQ_SET_ISOCH_DELAY` control transfer (as seen in `sd_init_depth`) succeeded but did not fix the subsequent Bulk OUT timeout.
-* **Transfer Size:** We ensured the submitted buffers were truncated to the exact required size (avoiding sending uninitialized trailing struct bytes), which still resulted in timeouts.
+## Update (Current Session)
 
-## Conclusion
+Implemented the missing USB3 init sequence in the Rust daemon based on `libfreenect2`:
 
-While the Rust implementation correctly constructs the static payload bytes required by the hardware, matching payload bytes alone does not guarantee matching device state or transfer context (e.g., interface state, timing, or kernel-side quirks). The assumption that a "missing protocol sequence" is unlikely is premature.
+- Added standard control transfers in `src/usb.rs`:
+  - `SET_ISOCH_DELAY` (bRequest `0x31`, value `40` ns)
+  - `SET_SEL` (bRequest `0x30`, data `55 00 55 00 00 00`) as best-effort
+  - `SET_FEATURE` for U1/U2 enable (selectors `48`, `49`)
+  - `SET_FEATURE FUNCTION_SUSPEND` for video function enable/disable
+- Added interface alternate-setting management for IR interface 1 (`alt=0` on init, `alt=1` when streaming depth).
+- `KinectDevice::connect()` now performs USB link initialization immediately after claiming interfaces.
+- Session flow now explicitly:
+  - enables video transfer function before command traffic,
+  - enables IR alt-setting before depth start,
+  - disables both on shutdown.
 
-There are notable divergences between the C driver and the current Rust implementation that could affect the sequence state:
+Validation performed:
 
-1. **Clear Halt Behavior:** The legacy driver explicitly disables `clear_halt` behavior (in `kinect2.c:359`), whereas the initial Rust tests attempted to call `clear_halt()` on the endpoints. This divergence could affect the endpoint's state machine.
-2. **Command Sequencing:** The legacy driver tracks and increments `cmdseq` for each command (in `kinect2.c:168`), while the initial Rust implementation hardcoded `cmdseq = 0`. While this might not block the first packet, it is a critical protocol mismatch for subsequent communication.
+- `cargo check` passes.
+- `cargo test --no-run` passes.
 
-## Recommended Next Steps
+Additional progress:
 
-1. **Strict State Synchronization:** Ensure the Rust implementation strictly mirrors the C driver's state management (removed `clear_halt` invocations and implemented proper `cmdseq` tracking).
-2. **USB Sniffing:** Use `usbmon` or Wireshark to capture the initialization sequence of the working `gspca` kernel driver and compare the URB headers (flags, intervals, exact setup sequence) against the URBs generated by our `nusb` userspace implementation.
-3. **Evaluate Rust libusb Bindings:** If the exact same bytes and state management still fail in `nusb`, test using the mature `rusb` (which binds to `libusb1`) to determine if the issue is a bug/quirk within `nusb`'s async runtime or Linux `usbfs` interactions.
+- Implemented status LED command wiring:
+  - Added `KCMD_LED_SETTING (0x4B)` in `src/protocol.rs`.
+  - Added `set_status_led(enabled)` in `src/usb.rs` using the `LedSettings` payload layout from `libfreenect2` (`LedId`, `Mode`, levels, interval, reserved packed into 4 params).
+  - Session now attempts LED on at start and LED off at shutdown (best-effort, warns on failure).
+- Added command-sequence override support for protocol commands that may require fixed sequence ids; LED command is now sent with forced sequence `0` to match `libfreenect2` behavior.
 
-## Final Discovery: The `usbfs` Bulk OUT Quirk
+Remaining work:
 
-To definitively isolate the issue, we built a raw C reproducer (`test_libusb.c`) exactly mirroring our strict constraints. Running the C code revealed the exact same `LIBUSB_ERROR_TIMEOUT (-7)` on the 24-byte OUT packet, **but** an immediate success on the subsequent 16-byte `0x81` IN packet containing a valid `RESPONSE_MAGIC`.
+1. Hardware validation on-device (confirm LED/IR behavior and PipeWire consumer transitions to Streaming).
+2. If LED command is ignored on some firmware variants, verify whether fixed sequence-id `0` is required for LED/color-setting command family and adjust command path accordingly.
 
-This proved a critical hardware quirk when accessed via Linux `usbfs`: **The Kinect v2 natively does not send a standard Bulk OUT ACK**, causing the host controller to mark the transfer as a stall/timeout. However, the hardware *does* successfully receive and execute the command!
+## Update (Buffer Negotiation Follow-up)
 
-**The Fix:**
-The Rust `nusb` daemon now intentionally submits the OUT transfer, aggressively catches the expected tokio timeout (or stall), and explicitly ignores it before waiting for the completion packet on the IN `0x81` endpoint (padding the receive buffer to 1024 to respect Superspeed `wMaxPacketSize`).
+Observed on-device progress:
 
-**Result:**
+- White LED and IR array now reliably power on.
+- Stream reaches `Paused -> Streaming` once consumed.
 
-```
-[OUT 0x02] Sending metadata: seq=0, cmd=0x2b, req bytes=24 ([09, 20, 02, 06 ...])
-[OUT 0x02] Transfer stalled/timed out (expected on usbfs). Continuing...
-[IN 0x81] Completion Validation: magic=0x0a6fe000 (expected=0x0a6fe000), seq=0 (expected=0)
-[SUCCESS] Command 43 completed with correct sequencing.
-```
+Observed runtime issue:
 
-The feasibility spike is officially a complete success. We have successfully proven we can communicate with the hardware, parse its sequence headers correctly, and transition its state entirely in Rust userspace.
+- `PW buffer too small! (max 0, need 8294400)` after stream activation.
+
+Fix applied:
+
+- Removed custom `ParamBuffers` pod update path in `src/pw.rs` and now rely on standard PipeWire buffer negotiation/allocation, avoiding malformed/ignored buffer constraints leading to zero-sized buffers.
+- Removed `ALLOC_BUFFERS` stream flag for the source node and switched process-path validation to mapped-slice length (`data().len()`) instead of `maxsize`, matching upstream PipeWire Rust examples for output streams.
+
+Additional PipeWire follow-up:
+
+- Added explicit `ParamBuffers` constraints at connect time in `src/pw.rs` requesting:
+  - fixed buffer count/size/stride for 1920x1080 BGRx,
+  - `dataType` allowing `MemPtr` and `MemFd`.
+- Goal: avoid zero-length mapped slices (`mapped 0`) by steering allocator/data-type negotiation to mappable buffers.

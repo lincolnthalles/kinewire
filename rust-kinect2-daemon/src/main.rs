@@ -15,8 +15,9 @@ const RECONNECT_DELAY_SECS: u64 = 3;
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::from_default_env()
-                .add_directive("rust_kinect2_daemon=info".parse()?),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                tracing_subscriber::EnvFilter::new("rust_kinect2_daemon=info")
+            }),
         )
         .init();
 
@@ -50,7 +51,11 @@ async fn main() -> Result<()> {
                 break;
             }
             Err(e) => {
-                tracing::warn!("Device session ended: {}. Retrying in {}s...", e, RECONNECT_DELAY_SECS);
+                tracing::warn!(
+                    "Device session ended: {}. Retrying in {}s...",
+                    e,
+                    RECONNECT_DELAY_SECS
+                );
                 // Drop session resources before waiting.
                 tokio::time::sleep(std::time::Duration::from_secs(RECONNECT_DELAY_SECS)).await;
             }
@@ -72,19 +77,30 @@ async fn run_device_session(
     let mut kinect = usb::KinectDevice::connect().await?;
     info!("Connected to Kinect V2");
 
+    kinect.set_video_transfer_function_state(true).await?;
+    info!("USB video transfer function enabled");
+    if let Err(e) = kinect.set_status_led(true).await {
+        tracing::warn!("Could not enable status LED: {}", e);
+    }
+
     // Reset any residual streaming state from previous runs.
     let _ = kinect.stop_color().await;
     let _ = kinect.stop_depth().await;
 
     // Read factory calibration.
     match kinect.read_calibration().await {
-        Ok(cal) => info!("Calibration: depth fx={:.1} color f={:.1}", cal.depth.fx, cal.color.f),
+        Ok(cal) => info!(
+            "Calibration: depth fx={:.1} color f={:.1}",
+            cal.depth.fx, cal.color.f
+        ),
         Err(e) => tracing::warn!("Could not read calibration: {}", e),
     }
 
     // Start device streams.
     kinect.start_color().await?;
     info!("Color stream started");
+    kinect.set_ir_interface_enabled(true).await?;
+    info!("IR interface alt setting enabled (alt=1)");
     kinect.start_depth().await?;
     info!("Depth stream started");
 
@@ -98,11 +114,7 @@ async fn run_device_session(
         }
 
         // Poll with a short timeout so we can check the shutdown flag regularly.
-        match tokio::time::timeout(
-            std::time::Duration::from_millis(100),
-            color_rx.recv(),
-        )
-        .await
+        match tokio::time::timeout(std::time::Duration::from_millis(100), color_rx.recv()).await
         {
             Ok(Some(pkt)) => {
                 if let Some(jpeg) = color_parser.push(&pkt) {
@@ -136,12 +148,14 @@ async fn run_device_session(
 
     info!(
         "Session complete: {} JPEG frames, {} dropped.",
-        color_parser.frames_completed,
-        color_parser.frames_dropped,
+        color_parser.frames_completed, color_parser.frames_dropped,
     );
 
     let _ = kinect.stop_color().await;
     let _ = kinect.stop_depth().await;
+    let _ = kinect.set_status_led(false).await;
+    let _ = kinect.set_ir_interface_enabled(false).await;
+    let _ = kinect.set_video_transfer_function_state(false).await;
     info!("Streams stopped");
 
     Ok(())

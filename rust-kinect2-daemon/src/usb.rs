@@ -1,7 +1,7 @@
 use crate::protocol::*;
 use anyhow::{Context, Result};
-use nusb::transfer::{Buffer, Bulk, In, Out};
 use nusb::DeviceInfo;
+use nusb::transfer::{Buffer, Bulk, ControlOut, ControlType, In, Out, Recipient};
 use tokio::sync::mpsc;
 
 const KINECT_VID: u16 = 0x045e;
@@ -18,7 +18,9 @@ const COLOR_QUEUE_DEPTH: usize = 8;
 pub const FRAME_QUEUE_DEPTH: usize = 4;
 
 pub async fn find_kinect() -> Result<DeviceInfo> {
-    let devices = nusb::list_devices().await.context("Failed to list USB devices")?;
+    let devices = nusb::list_devices()
+        .await
+        .context("Failed to list USB devices")?;
     for dev in devices {
         if dev.vendor_id() == KINECT_VID
             && (dev.product_id() == KINECT_PID_1 || dev.product_id() == KINECT_PID_2)
@@ -36,6 +38,22 @@ pub struct KinectDevice {
     pub cmdseq: u32,
 }
 
+const USB_REQ_SET_FEATURE: u8 = 0x03;
+const USB_REQ_SET_SEL: u8 = 0x30;
+const USB_REQ_SET_ISOCH_DELAY: u8 = 0x31;
+
+const USB_FEATURE_U1_ENABLE: u16 = 48;
+const USB_FEATURE_U2_ENABLE: u16 = 49;
+const USB_FEATURE_FUNCTION_SUSPEND: u16 = 0;
+
+const VIDEO_INTERFACE_ID: u16 = 0;
+const IR_INTERFACE_ID: u8 = 1;
+
+const LED_ID_STATUS: u16 = 0;
+const LED_MODE_CONSTANT: u16 = 0;
+const LED_LEVEL_ON: u16 = 1000;
+const LED_LEVEL_OFF: u16 = 0;
+
 impl KinectDevice {
     pub async fn connect() -> Result<Self> {
         let dev_info = find_kinect().await?;
@@ -45,6 +63,31 @@ impl KinectDevice {
             .open()
             .await
             .context("Failed to open Kinect V2 device")?;
+
+        match device.active_configuration() {
+            Ok(cfg) if cfg.configuration_value() == 1 => {
+                tracing::debug!("USB configuration already set to 1");
+            }
+            _ => {
+                let set_res = device.set_configuration(1).await;
+                if let Err(e) = set_res {
+                    // On some systems this can fail with Busy if another interface
+                    // (typically audio) is already bound, even though config 1 is active.
+                    match device.active_configuration() {
+                        Ok(cfg) if cfg.configuration_value() == 1 => {
+                            tracing::warn!(
+                                "set_configuration(1) failed ({}) but active config is already 1; continuing",
+                                e
+                            );
+                        }
+                        _ => {
+                            return Err(anyhow::Error::new(e))
+                                .context("Failed to set USB configuration 1");
+                        }
+                    }
+                }
+            }
+        }
 
         let _ = device.detach_kernel_driver(0);
         let _ = device.detach_kernel_driver(1);
@@ -58,12 +101,160 @@ impl KinectDevice {
             .await
             .context("Failed to claim interface 1 (Depth)")?;
 
-        Ok(Self {
+        let mut kinect = Self {
             device,
             intf_color,
             intf_depth,
             cmdseq: 0,
+        };
+
+        kinect
+            .initialize_usb_link()
+            .await
+            .context("Failed during USB3 link initialization")?;
+
+        Ok(kinect)
+    }
+
+    async fn initialize_usb_link(&mut self) -> Result<()> {
+        self.set_isochronous_delay().await?;
+
+        if let Err(e) = self.set_power_state_latencies().await {
+            tracing::warn!("SET_SEL failed (continuing): {}", e);
+        }
+
+        self.set_ir_interface_enabled(false)
+            .await
+            .context("Failed to set IR interface alt=0")?;
+
+        self.enable_power_states().await?;
+
+        self.set_video_transfer_function_state(false)
+            .await
+            .context("Failed to suspend video transfer function")?;
+
+        Ok(())
+    }
+
+    async fn set_isochronous_delay(&self) -> Result<()> {
+        self.device
+            .control_out(
+                ControlOut {
+                    control_type: ControlType::Standard,
+                    recipient: Recipient::Device,
+                    request: USB_REQ_SET_ISOCH_DELAY,
+                    value: 40,
+                    index: 0,
+                    data: &[],
+                },
+                std::time::Duration::from_millis(1000),
+            )
+            .await
+            .context("SET_ISOCH_DELAY control transfer failed")
+    }
+
+    async fn set_power_state_latencies(&self) -> Result<()> {
+        let sel = [0x55, 0x00, 0x55, 0x00, 0x00, 0x00];
+        self.device
+            .control_out(
+                ControlOut {
+                    control_type: ControlType::Standard,
+                    recipient: Recipient::Device,
+                    request: USB_REQ_SET_SEL,
+                    value: 0,
+                    index: 0,
+                    data: &sel,
+                },
+                std::time::Duration::from_millis(1000),
+            )
+            .await
+            .context("SET_SEL control transfer failed")
+    }
+
+    async fn set_device_feature(&self, feature: u16) -> Result<()> {
+        self.device
+            .control_out(
+                ControlOut {
+                    control_type: ControlType::Standard,
+                    recipient: Recipient::Device,
+                    request: USB_REQ_SET_FEATURE,
+                    value: feature,
+                    index: 0,
+                    data: &[],
+                },
+                std::time::Duration::from_millis(1000),
+            )
+            .await
+            .with_context(|| format!("SET_FEATURE failed for selector {}", feature))
+    }
+
+    async fn enable_power_states(&self) -> Result<()> {
+        self.set_device_feature(USB_FEATURE_U1_ENABLE)
+            .await
+            .context("Failed to enable U1")?;
+        self.set_device_feature(USB_FEATURE_U2_ENABLE)
+            .await
+            .context("Failed to enable U2")?;
+        Ok(())
+    }
+
+    pub async fn set_video_transfer_function_state(&self, enabled: bool) -> Result<()> {
+        let suspend = if enabled { 0u16 } else { 1u16 };
+        let function_remote_wake = suspend;
+        let suspend_options = suspend | (function_remote_wake << 1);
+        let index = (suspend_options << 8) | VIDEO_INTERFACE_ID;
+
+        self.intf_color
+            .control_out(
+                ControlOut {
+                    control_type: ControlType::Standard,
+                    recipient: Recipient::Interface,
+                    request: USB_REQ_SET_FEATURE,
+                    value: USB_FEATURE_FUNCTION_SUSPEND,
+                    index,
+                    data: &[],
+                },
+                std::time::Duration::from_millis(1000),
+            )
+            .await
+            .with_context(|| {
+                if enabled {
+                    "Failed to enable video transfer function"
+                } else {
+                    "Failed to suspend video transfer function"
+                }
+            })
+    }
+
+    pub async fn set_ir_interface_enabled(&self, enabled: bool) -> Result<()> {
+        let alt = if enabled { 1 } else { 0 };
+        self.intf_depth.set_alt_setting(alt).await.with_context(|| {
+            if enabled {
+                format!("Failed to set interface {} alt=1", IR_INTERFACE_ID)
+            } else {
+                format!("Failed to set interface {} alt=0", IR_INTERFACE_ID)
+            }
         })
+    }
+
+    pub async fn set_status_led(&mut self, enabled: bool) -> Result<()> {
+        let p0 = (LED_MODE_CONSTANT as u32) << 16 | (LED_ID_STATUS as u32);
+        let level = if enabled { LED_LEVEL_ON } else { LED_LEVEL_OFF };
+        let p1 = (level as u32) << 16 | (level as u32);
+        let p2 = 0u32; // IntervalInMs
+        let p3 = 0u32; // Reserved
+
+        self.send_cmd_with_seq(KCMD_LED_SETTING, &[p0, p1, p2, p3], 0, Some(0))
+            .await
+            .with_context(|| {
+                if enabled {
+                    "Failed to enable status LED"
+                } else {
+                    "Failed to disable status LED"
+                }
+            })?;
+
+        Ok(())
     }
 
     /// Send a command to the device using the control bulk endpoints (0x02 OUT / 0x81 IN).
@@ -77,10 +268,23 @@ impl KinectDevice {
         params: &[u32],
         reply_len: usize,
     ) -> Result<Vec<u8>> {
+        self.send_cmd_with_seq(cmd, params, reply_len, None).await
+    }
+
+    async fn send_cmd_with_seq(
+        &mut self,
+        cmd: u32,
+        params: &[u32],
+        reply_len: usize,
+        forced_seq: Option<u32>,
+    ) -> Result<Vec<u8>> {
         let mut req = PktRequest::default();
         req.cmd = cmd;
-        req.cmdseq = self.cmdseq;
-        self.cmdseq = self.cmdseq.wrapping_add(1);
+        let seq = forced_seq.unwrap_or(self.cmdseq);
+        req.cmdseq = seq;
+        if forced_seq.is_none() {
+            self.cmdseq = self.cmdseq.wrapping_add(1);
+        }
         req.reply_len = reply_len as u32;
         for (i, &p) in params.iter().enumerate() {
             if i < 8 {
@@ -112,9 +316,11 @@ impl KinectDevice {
 
         // 100 ms is enough to receive a normal ACK; if the transfer times out we
         // proceed anyway because the hardware ignores the usbfs OUT ACK mechanism.
-        let res_out =
-            tokio::time::timeout(std::time::Duration::from_millis(100), ep_out.next_complete())
-                .await;
+        let res_out = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            ep_out.next_complete(),
+        )
+        .await;
         match &res_out {
             Ok(comp) => tracing::debug!("[OUT 0x02] ack status={:?}", comp.status),
             Err(_) => tracing::debug!("[OUT 0x02] timeout (expected on usbfs) — continuing"),
@@ -136,7 +342,9 @@ impl KinectDevice {
             comp_res.buffer.len(),
             &comp_res.buffer[..]
         );
-        comp_res.status.context("Failed to read command completion")?;
+        comp_res
+            .status
+            .context("Failed to read command completion")?;
 
         let comp_data = comp_res.buffer;
         if comp_data.len() >= 8 {
@@ -145,17 +353,19 @@ impl KinectDevice {
             if magic != RESPONSE_MAGIC {
                 anyhow::bail!("Bad completion magic: {:#010x}", magic);
             }
-            // The device echoes back the cmdseq sent in the request. If the device
-            // has residual state across reconnects, the echoed value may differ from
-            // what we expect. We re-sync our counter and warn rather than hard-fail.
-            let expected_seq = self.cmdseq - 1;
-            if dev_seq != expected_seq {
-                tracing::warn!(
-                    "cmdseq mismatch: device echoed {} but expected {}; re-syncing",
-                    dev_seq,
-                    expected_seq
-                );
-                self.cmdseq = dev_seq.wrapping_add(1);
+            if forced_seq.is_none() {
+                // The device echoes back the cmdseq sent in the request. If the device
+                // has residual state across reconnects, the echoed value may differ from
+                // what we expect. We re-sync our counter and warn rather than hard-fail.
+                let expected_seq = self.cmdseq - 1;
+                if dev_seq != expected_seq {
+                    tracing::warn!(
+                        "cmdseq mismatch: device echoed {} but expected {}; re-syncing",
+                        dev_seq,
+                        expected_seq
+                    );
+                    self.cmdseq = dev_seq.wrapping_add(1);
+                }
             }
             tracing::debug!("[SUCCESS] cmd={:#x} seq={}", cmd, dev_seq);
         } else {
@@ -215,9 +425,7 @@ impl KinectDevice {
     ///
     /// Returns a bounded receiver. The loop runs in the background; a full queue
     /// causes the oldest frame to be silently dropped (prefer fresh frames).
-    pub fn start_color_loop(
-        &self,
-    ) -> Result<mpsc::Receiver<Vec<u8>>> {
+    pub fn start_color_loop(&self) -> Result<mpsc::Receiver<Vec<u8>>> {
         let (tx, rx) = mpsc::channel::<Vec<u8>>(FRAME_QUEUE_DEPTH);
         let intf = self.intf_color.clone();
 
@@ -266,10 +474,10 @@ impl KinectDevice {
     /// - page 0x04: color camera params
     /// - page 0x03: depth camera params
     pub async fn read_calibration(&mut self) -> Result<crate::calibration::Calibration> {
-        use crate::calibration::{parse_color_param, parse_depth_param, Calibration};
+        use crate::calibration::{Calibration, parse_color_param, parse_depth_param};
 
         let color_size = 1 + 4 * 26; // 1 u8 + 26 f32s
-        let depth_size = 4 * 10;    // 10 f32s
+        let depth_size = 4 * 10; // 10 f32s
 
         tracing::info!("Reading color calibration page (0x04)...");
         let color_buf = self
@@ -283,10 +491,10 @@ impl KinectDevice {
             .await
             .context("Failed to read depth camera params")?;
 
-        let color = parse_color_param(&color_buf)
-            .context("Failed to parse color camera params")?;
-        let depth = parse_depth_param(&depth_buf)
-            .context("Failed to parse depth camera params")?;
+        let color =
+            parse_color_param(&color_buf).context("Failed to parse color camera params")?;
+        let depth =
+            parse_depth_param(&depth_buf).context("Failed to parse depth camera params")?;
 
         tracing::debug!("Color params: {:?}", color);
         tracing::debug!("Depth params: {:?}", depth);

@@ -99,7 +99,11 @@ pub mod depth {
         let magic0 = u32::from_le_bytes(data[base..base + 4].try_into().ok()?);
         let subsequence = u32::from_le_bytes(data[base + 16..base + 20].try_into().ok()?);
         let length = u32::from_le_bytes(data[base + 20..base + 24].try_into().ok()?);
-        Some(DepthFooter { magic0, subsequence, length })
+        Some(DepthFooter {
+            magic0,
+            subsequence,
+            length,
+        })
     }
 
     #[derive(Debug, Default)]
@@ -183,7 +187,7 @@ pub mod depth {
 
 #[cfg(test)]
 mod tests {
-    use super::color::{ColorParser, BULK_SIZE};
+    use super::color::{BULK_SIZE, ColorParser};
     use super::depth::DepthParser;
 
     // ── Color parser tests ─────────────────────────────────────────────────────
