@@ -108,8 +108,7 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
                 param.as_bytes().len()
             );
 
-            // Calculate buffer sizes for uncompressed RGB (1920x1080)
-            let bpp = 3; // RGB is 3 bytes per pixel
+            let bpp = 4; // RGBA is 4 bytes per pixel
             let stride = 1920 * bpp;
             let size = stride * 1080;
 
@@ -160,7 +159,7 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
             let dest = &mut datas[0];
             let max = dest.as_raw().maxsize as usize;
 
-            let stride = 1920 * 3;
+            let stride = 1920 * 4;
             let copy_len = stride * 1080;
 
             if max < copy_len {
@@ -174,7 +173,7 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
                     width: 1920,
                     pitch: stride,
                     height: 1080,
-                    format: turbojpeg::PixelFormat::RGB,
+                    format: turbojpeg::PixelFormat::BGRA,
                 };
                 if let Err(e) = user_data.decompressor.decompress(&frame, img) {
                     tracing::error!("JPEG decode error: {}", e);
@@ -222,25 +221,15 @@ fn build_format_pod() -> anyhow::Result<Vec<u8>> {
         pw::spa::param::ParamType::EnumFormat,
         property!(FP::MediaType,    Id, MediaType::Video),
         property!(FP::MediaSubtype, Id, MediaSubtype::Raw),
-        property!(FP::VideoFormat,
-            Choice,
-            Enum,
-            Id,
-            VideoFormat::YUY2,
-            VideoFormat::YUY2,
-            VideoFormat::RGB,
-            VideoFormat::RGBA,
-            VideoFormat::I420
-        ),
+        // Use fixed BGRA scalar. BGRA is the standard 32-bit unpack target for V4L2
+        property!(FP::VideoFormat,  Id, VideoFormat::BGRA),
         // Frame size choice enum
         property!(FP::VideoSize,
             Choice,
             Enum,
             Rectangle,
             Rectangle { width: 1920, height: 1080 },
-            Rectangle { width: 1920, height: 1080 },
-            Rectangle { width: 1280, height: 720 },
-            Rectangle { width: 640, height: 480 }
+            Rectangle { width: 1920, height: 1080 }
         ),
         // Framerate choice enum
         property!(FP::VideoFramerate,
@@ -249,7 +238,7 @@ fn build_format_pod() -> anyhow::Result<Vec<u8>> {
             Fraction,
             Fraction { num: 30, denom: 1 },
             Fraction { num: 30, denom: 1 }
-        ),
+        )
     );
 
     let bytes = PodSerializer::serialize(

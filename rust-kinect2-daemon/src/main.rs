@@ -7,7 +7,6 @@ pub mod parser;
 pub mod protocol;
 pub mod pw;
 pub mod usb;
-pub mod v4l2;
 
 /// How long to wait before retrying after a disconnect (seconds).
 const RECONNECT_DELAY_SECS: u64 = 3;
@@ -23,10 +22,10 @@ async fn main() -> Result<()> {
 
     info!("Kinect V2 Daemon Starting...");
 
-    // Start the V4L2 loopback color source — writes MJPEG frames to /dev/video2
-    // which PipeWire then exposes as a proper Video/Source node.
-    let color_source = v4l2::ColorSource::start("/dev/video2")?;
-    info!("V4L2 loopback '/dev/video2' ready (MJPEG 1920×1080)");
+    // Start the PipeWire color source — which exposes a Video/Source node
+    // directly, removing the need for v4l2loopback or FFmpeg transcoding.
+    let color_source = pw::ColorSource::start("Kinect V2 Color")?;
+    info!("PipeWire 'Kinect V2 Color' node ready (MJPEG 1920×1080)");
 
     // Use a cancellation flag shared between the reconnect loop and the
     // SIGINT handler.
@@ -67,7 +66,7 @@ async fn main() -> Result<()> {
 /// Returns `Ok(())` on clean shutdown, `Err` on device disconnect/error so the
 /// caller can retry.
 async fn run_device_session(
-    color_source: &v4l2::ColorSource,
+    color_source: &pw::ColorSource,
     shutdown: &std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<()> {
     let mut kinect = usb::KinectDevice::connect().await?;
@@ -112,6 +111,15 @@ async fn run_device_session(
                         color_parser.frames_completed,
                         jpeg.len()
                     );
+
+                    if color_parser.frames_completed == 1 {
+                        if let Err(e) = std::fs::write("/tmp/kinect2_first_frame.jpeg", &jpeg) {
+                            tracing::error!("Failed to save test frame: {}", e);
+                        } else {
+                            tracing::info!("Saved test frame to /tmp/kinect2_first_frame.jpeg");
+                        }
+                    }
+
                     // Non-blocking: drop if PW is behind.
                     let _ = color_source.frame_tx.try_send(jpeg);
                 }
