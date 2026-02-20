@@ -32,11 +32,11 @@
 
 ## 6. PipeWire Integration
 
-- [ ] 6.1 Initialize PipeWire core/context (`PW-1`)
-- [ ] 6.2 Create and register the Color Camera Node (`video/x-jpeg`) (`PW-1`)
-- [ ] 6.3 Create and register the Depth Camera Node (`video/x-raw`, `Y11BPACK`) (`PW-1`)
-- [ ] 6.4 Attach parsed calibration data as properties to PipeWire nodes (`CAL-2`, `PW-1`)
-- [ ] 6.5 Route parsed frames into negotiated PipeWire buffers, preferring DMA-BUF with shared-memory fallback (`PW-2`)
+- [x] 6.1 Initialize PipeWire core/context (`PW-1`)
+- [x] 6.2 Create and register the Color Camera Node (`video/x-jpeg`) (`PW-1`)
+- [ ] 6.3 Create and register the Depth Camera Node (`video/x-raw`, `Y11BPACK`) (`PW-1`) — blocked on nusb isochronous support
+- [x] 6.4 Attach parsed calibration data as properties to PipeWire nodes (`CAL-2`, `PW-1`)
+- [x] 6.5 Route parsed frames into negotiated PipeWire buffers, preferring DMA-BUF with shared-memory fallback (`PW-2`)
 
 ## 7. Reliability & Lifecycle
 

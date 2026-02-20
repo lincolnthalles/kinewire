@@ -1,8 +1,11 @@
 use anyhow::Result;
+use tokio::signal;
+use tracing::info;
 
 pub mod calibration;
 pub mod parser;
 pub mod protocol;
+pub mod pw;
 pub mod usb;
 
 #[tokio::main]
@@ -10,78 +13,80 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::from_default_env()
-                .add_directive("rust_kinect2_daemon=debug".parse()?),
+                .add_directive("rust_kinect2_daemon=info".parse()?),
         )
         .init();
 
-    tracing::info!("Kinect V2 Daemon Starting...");
+    info!("Kinect V2 Daemon Starting...");
 
     let mut kinect = match usb::KinectDevice::connect().await {
         Ok(d) => d,
         Err(e) => {
             tracing::error!("Could not connect to Kinect V2: {}", e);
-            if let Ok(devs) = nusb::list_devices().await {
-                for dev in devs {
-                    tracing::info!("  {:04x}:{:04x}", dev.vendor_id(), dev.product_id());
-                }
-            }
             return Ok(());
         }
     };
 
-    // Stop any residual streaming state from previous runs before reading calibration.
+    // Reset any residual streaming state from previous runs.
     let _ = kinect.stop_color().await;
     let _ = kinect.stop_depth().await;
 
-    // Read calibration parameters before starting streams.
+    // Read factory calibration before streaming.
     match kinect.read_calibration().await {
         Ok(cal) => {
             let json = serde_json::to_string_pretty(&cal)?;
-            tracing::info!("Calibration:\n{}", json);
+            info!("Calibration:\n{}", json);
         }
         Err(e) => tracing::warn!("Could not read calibration: {}", e),
     }
 
+    // Start the PipeWire color source node.
+    let color_source = pw::ColorSource::start("kinect2-color")?;
+    info!("PipeWire color node 'kinect2-color' started");
+
     // Start device streams.
     kinect.start_color().await?;
-    tracing::info!("Color stream started");
-
+    info!("Color stream started");
     kinect.start_depth().await?;
-    tracing::info!("Depth stream started");
+    info!("Depth stream started");
 
-    // Spin up async color frame loop with a bounded queue.
+    // Spin up async color bulk-read loop.
     let mut color_rx = kinect.start_color_loop()?;
     let mut color_parser = parser::color::ColorParser::new();
 
-    // Read raw bulk packets, parse into JPEG frames, count 3 completed frames then stop.
-    let mut frame_count = 0_usize;
-    let mut pkt_count = 0_usize;
-    while let Some(pkt) = color_rx.recv().await {
-        pkt_count += 1;
-        if pkt_count <= 3 {
-            tracing::info!("RAW pkt {} len={} hdr={:02x?}", pkt_count, pkt.len(), &pkt[..pkt.len().min(12)]);
-        }
-        if let Some(jpeg) = color_parser.push(&pkt) {
-            frame_count += 1;
-            tracing::info!(
-                "Color JPEG frame {} — {} bytes",
-                frame_count,
-                jpeg.len(),
-            );
-            if frame_count >= 3 {
+    info!("Running — press Ctrl-C to stop");
+
+    loop {
+        tokio::select! {
+            // Receive the next raw USB bulk packet.
+            Some(pkt) = color_rx.recv() => {
+                if let Some(jpeg) = color_parser.push(&pkt) {
+                    tracing::debug!(
+                        "Color JPEG frame {} — {} bytes",
+                        color_parser.frames_completed,
+                        jpeg.len(),
+                    );
+                    // Non-blocking: drop frame if the PW thread is behind.
+                    let _ = color_source.frame_tx.try_send(jpeg);
+                }
+            }
+            // Graceful shutdown on SIGINT / Ctrl-C.
+            _ = signal::ctrl_c() => {
+                info!("Shutting down...");
                 break;
             }
         }
     }
 
-    tracing::info!(
-        "Captured {} JPEG frames ({} dropped). Stopping.",
+    info!(
+        "Captured {} JPEG frames ({} dropped).",
         color_parser.frames_completed,
-        color_parser.frames_dropped
+        color_parser.frames_dropped,
     );
-    tracing::info!("Got {} frames. Stopping streams.", frame_count);
+
     kinect.stop_color().await?;
     kinect.stop_depth().await?;
+    info!("Streams stopped. Goodbye.");
 
     Ok(())
 }
