@@ -1,0 +1,19 @@
+*~
+*.o
+*.ko
+*.mod.?
+Module.symvers
+modules.order
+.tmp_versions/
+*.cmd
+build/*
+
+# rewrite
+!.agent/*
+!.opencode/*
+!openspec/*
+
+
+# Added by cargo
+
+/target
