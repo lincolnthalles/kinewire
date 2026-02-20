@@ -10,8 +10,7 @@ This migration keeps the architecture the same from PipeWire's perspective: one 
 
 - Remove `turbojpeg` from `Cargo.toml`.
 - Add `zune-jpeg` (and `zune-core` as needed by imports).
-- Keep release benchmarking command with host tuning:
-  - `RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release`
+- The project is configured for `x86-64-v3` tuning via `.cargo/config.toml`, so `cargo build --release` uses SIMD-optimized paths automatically.
 
 ## 2. State and Initialization Changes (`src/pw.rs`)
 
@@ -64,7 +63,7 @@ The migration is accepted only if decode-path CPU cost remains within +15% of th
 
 Measurement plan:
 
-1. Build release with `target-cpu=x86-64-v3`.
+1. Build release (`cargo build --release` — `x86-64-v3` tuning is automatic via `.cargo/config.toml`).
 2. Run 15-second capture with active camera and consumer.
 3. Generate flamegraph/perf report.
 4. Compare time in decode routines (`turbojpeg` baseline vs `zune-jpeg` path).

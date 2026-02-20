@@ -12,13 +12,14 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 
 ## Getting a flamegraph
 
+The project is configured to build for `x86-64-v3` by default (via `.cargo/config.toml`).
+
 ```bash
-RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release
+cargo build --release
 
 timeout 15s flamegraph -- target/release/kinewire
 
-flamegraph --perfdata perf.data -o flamegraph-x86_64_v3-turbojpeg.svg
-
+flamegraph --perfdata perf.data -o flamegraph.svg
 ```
 
 ## Acknowledgements
