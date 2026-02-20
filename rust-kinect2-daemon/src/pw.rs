@@ -151,7 +151,9 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
         .connect(
             spa::utils::Direction::Output,
             None,
-            pw::stream::StreamFlags::MAP_BUFFERS,
+            // ALLOC_BUFFERS: PipeWire allocates the SHM buffers; our process
+            // callback writes JPEG data directly into the mapped memory.
+            pw::stream::StreamFlags::ALLOC_BUFFERS,
             &mut params,
         )
         .map_err(|e| anyhow::anyhow!("PW stream connect: {}", e))?;
@@ -161,33 +163,28 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
     Ok(())
 }
 
-/// Build a serialized SPA Pod that advertises `video/x-jpeg` at 1920×1080
-/// with a variable frame rate.
+/// Build a serialized SPA EnumFormat Pod advertising MJPEG at 1920×1080 @ 30fps.
+///
+/// Uses fixed scalar values (no Choice/Range wrappers) so that OBS and other
+/// clients can successfully negotiate the format without entering an "unknown"
+/// state.
 fn build_jpeg_format_pod() -> anyhow::Result<Vec<u8>> {
     use pw::spa::pod::{object, property, serialize::PodSerializer, Value};
     use pw::spa::param::format::FormatProperties as FP;
     use pw::spa::param::format::{MediaSubtype, MediaType};
-
     use pw::spa::utils::{Fraction, Rectangle, SpaTypes};
 
+    // Fixed format — single option, no Choice wrapper.
+    // This is what a standard MJPEG V4L2 device advertises.
     let obj = object!(
         SpaTypes::ObjectParamFormat,
         pw::spa::param::ParamType::EnumFormat,
         property!(FP::MediaType,    Id, MediaType::Video),
         property!(FP::MediaSubtype, Id, MediaSubtype::Mjpg),
-        property!(
-            FP::VideoSize,
-            Choice, Enum, Rectangle,
-            Rectangle { width: 1920, height: 1080 },
-            Rectangle { width: 1920, height: 1080 }
-        ),
-        property!(
-            FP::VideoFramerate,
-            Choice, Range, Fraction,
-            Fraction { num: 30, denom: 1 },
-            Fraction { num:  0, denom: 1 },
-            Fraction { num: 60, denom: 1 }
-        ),
+        // Fixed 1920×1080 — the Kinect V2 color camera native resolution.
+        property!(FP::VideoSize, Rectangle, Rectangle { width: 1920, height: 1080 }),
+        // Fixed 30 fps.
+        property!(FP::VideoFramerate, Fraction, Fraction { num: 30, denom: 1 }),
     );
 
     let bytes = PodSerializer::serialize(
