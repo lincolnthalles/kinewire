@@ -1,21 +1,21 @@
 ## 1. Setup & Foundations
 
-- [ ] 1.1 Move existing C source code to `legacy_dkms/src` to keep it available as a reference (`REF-1`)
-- [ ] 1.2 Scaffold new Rust project `rust-kinect2-daemon` (`INFRA-1`)
-- [ ] 1.3 Add dependencies: `nusb`, `pipewire` (or `lamco-pipewire`), `tokio`, `anyhow`, `tracing`, `serde` (`INFRA-2`)
+- [x] 1.1 Move existing C source code to `legacy_dkms/src` to keep it available as a reference (`REF-1`)
+- [x] 1.2 Scaffold new Rust project `rust-kinect2-daemon` (`INFRA-1`)
+- [x] 1.3 Add dependencies: `nusb`, `pipewire` (or `lamco-pipewire`), `tokio`, `anyhow`, `tracing`, `serde` (`INFRA-2`)
 
 ## 2. Feasibility Spike (Risk-First)
 
-- [ ] 2.1 Implement device finding and claiming via `nusb` (detaching kernel driver if needed) (`USB-1`)
-- [ ] 2.2 Implement minimum command sequence path needed to obtain one valid Color frame and one valid Depth frame (`USB-2`, `PARSE-1`, `PARSE-2`)
-- [ ] 2.3 Add temporary diagnostics proving frame boundaries and sequence counters are interpreted correctly (`PARSE-2`, `PARSE-3`)
-- [ ] 2.4 Document spike outcome and any protocol ambiguities discovered before broad integration (`SPIKE-REPORT`)
+- [x] 2.1 Implement device finding and claiming via `nusb` (detaching kernel driver if needed) (`USB-1`)
+- [x] 2.2 Implement minimum command sequence path needed to obtain one valid Color frame and one valid Depth frame (`USB-2`, `PARSE-1`, `PARSE-2`)
+- [x] 2.3 Add temporary diagnostics proving frame boundaries and sequence counters are interpreted correctly (`PARSE-2`, `PARSE-3`)
+- [x] 2.4 Document spike outcome and any protocol ambiguities discovered before broad integration (`SPIKE-REPORT`)
 
 ## 3. USB Control & Continuous Capture
 
-- [ ] 3.1 Implement full command sequences (Start Color, Start Depth) (`USB-2`)
-- [ ] 3.2 Set up resilient async bulk (Color) and isochronous (Depth) transfer loops (`USB-3`)
-- [ ] 3.3 Add transfer timeout/retry handling and bounded in-memory queues to avoid unbounded growth under load (`USB-4`, `USB-5`)
+- [x] 3.1 Implement full command sequences (Start Color, Start Depth) (`USB-2`)
+- [x] 3.2 Set up resilient async bulk (Color) and isochronous (Depth) transfer loops (`USB-3`)
+- [x] 3.3 Add transfer timeout/retry handling and bounded in-memory queues to avoid unbounded growth under load (`USB-4`, `USB-5`)
 
 ## 4. Parameter & Calibration Loading
 

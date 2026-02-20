@@ -14,11 +14,14 @@ The daemon MUST exclusively claim the Kinect V2 USB interfaces required for cont
 
 The daemon MUST send the correct `REQUEST_MAGIC` initialization sequences to start the depth and color streams.
 
-#### Scenario: Stream Initialization
+#### Scenario: Sending Commands (usbfs OUT Quirk Workaround)
 
-- **WHEN** preparing to receive video data
-- **THEN** the daemon pushes `KCMD_SET_STREAMING` (Color) and `KCMD_START_DEPTH` (Depth) commands
-- **AND THEN** verifies the `RESPONSE_MAGIC` from the device.
+```gherkin
+GIVEN the daemon needs to send a command via the `0x02` Bulk OUT endpoint
+WHEN the transfer is submitted and the host controller marks it as stalled or timed out
+THEN the daemon MUST aggressively catch and ignore the timeout, proceeding immediately to the completion packet read
+AND THEN verifies the `RESPONSE_MAGIC` from the `0x81` IN endpoint to confirm the command was processed by the hardware.
+```
 
 ### Requirement USB-3: Async USB Transfers
 

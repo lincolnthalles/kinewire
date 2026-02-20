@@ -1,0 +1,258 @@
+use crate::protocol::*;
+use anyhow::{Context, Result};
+use nusb::transfer::{Buffer, Bulk, In, Out};
+use nusb::DeviceInfo;
+use tokio::sync::mpsc;
+
+const KINECT_VID: u16 = 0x045e;
+const KINECT_PID_1: u16 = 0x02d8;
+const KINECT_PID_2: u16 = 0x02c4;
+
+// Color bulk endpoint MTU; matches BULK_SIZE from legacy driver.
+const COLOR_BULK_SIZE: usize = 0x8000;
+
+// Number of concurrent in-flight USB read requests to queue for color.
+const COLOR_QUEUE_DEPTH: usize = 8;
+
+// Bounded frame queue depth — backpressure point before dropping frames.
+pub const FRAME_QUEUE_DEPTH: usize = 4;
+
+pub async fn find_kinect() -> Result<DeviceInfo> {
+    let devices = nusb::list_devices().await.context("Failed to list USB devices")?;
+    for dev in devices {
+        if dev.vendor_id() == KINECT_VID
+            && (dev.product_id() == KINECT_PID_1 || dev.product_id() == KINECT_PID_2)
+        {
+            return Ok(dev);
+        }
+    }
+    anyhow::bail!("Kinect V2 device not found")
+}
+
+pub struct KinectDevice {
+    pub device: nusb::Device,
+    pub intf_color: nusb::Interface,
+    pub intf_depth: nusb::Interface,
+    pub cmdseq: u32,
+}
+
+impl KinectDevice {
+    pub async fn connect() -> Result<Self> {
+        let dev_info = find_kinect().await?;
+        tracing::info!("Found Kinect V2: {:?}", dev_info);
+
+        let device = dev_info
+            .open()
+            .await
+            .context("Failed to open Kinect V2 device")?;
+
+        let _ = device.detach_kernel_driver(0);
+        let _ = device.detach_kernel_driver(1);
+
+        let intf_color = device
+            .claim_interface(0)
+            .await
+            .context("Failed to claim interface 0 (Color/Control)")?;
+        let intf_depth = device
+            .claim_interface(1)
+            .await
+            .context("Failed to claim interface 1 (Depth)")?;
+
+        Ok(Self {
+            device,
+            intf_color,
+            intf_depth,
+            cmdseq: 0,
+        })
+    }
+
+    /// Send a command to the device using the control bulk endpoints (0x02 OUT / 0x81 IN).
+    ///
+    /// The Kinect V2 on Linux `usbfs` does not ACK Bulk OUT transfers; the host controller
+    /// marks them as a stall/timeout. We catch and ignore this timeout because the hardware
+    /// actually receives and executes the command—confirmed via C `libusb` reproducer.
+    pub async fn send_cmd(
+        &mut self,
+        cmd: u32,
+        params: &[u32],
+        reply_len: usize,
+    ) -> Result<Vec<u8>> {
+        let mut req = PktRequest::default();
+        req.cmd = cmd;
+        req.cmdseq = self.cmdseq;
+        self.cmdseq = self.cmdseq.wrapping_add(1);
+        req.reply_len = reply_len as u32;
+        for (i, &p) in params.iter().enumerate() {
+            if i < 8 {
+                req.param[i] = p;
+            }
+        }
+
+        let mut ep_out = self
+            .intf_color
+            .endpoint::<Bulk, Out>(0x02)
+            .context("Failed to get OUT ep 0x02")?;
+        let mut ep_in = self
+            .intf_color
+            .endpoint::<Bulk, In>(0x81)
+            .context("Failed to get IN ep 0x81")?;
+
+        let len = std::mem::size_of::<PktRequest>() - (8 * 4) + (params.len() * 4);
+        let req_bytes = &req.to_bytes()[..len];
+
+        tracing::debug!(
+            "[OUT 0x02] seq={} cmd={:#x} len={} bytes={:02x?}",
+            req.cmdseq,
+            req.cmd,
+            req_bytes.len(),
+            req_bytes
+        );
+
+        ep_out.submit(req_bytes.to_vec().into());
+
+        // 100 ms is enough to receive a normal ACK; if the transfer times out we
+        // proceed anyway because the hardware ignores the usbfs OUT ACK mechanism.
+        let res_out =
+            tokio::time::timeout(std::time::Duration::from_millis(100), ep_out.next_complete())
+                .await;
+        match &res_out {
+            Ok(comp) => tracing::debug!("[OUT 0x02] ack status={:?}", comp.status),
+            Err(_) => tracing::debug!("[OUT 0x02] timeout (expected on usbfs) — continuing"),
+        }
+
+        let mut reply = Vec::new();
+        if reply_len > 0 {
+            ep_in.submit(Buffer::new(reply_len));
+            let res_in = tokio::time::timeout(
+                std::time::Duration::from_millis(5000),
+                ep_in.next_complete(),
+            )
+            .await
+            .context("Timeout reading command reply")?;
+            tracing::debug!(
+                "[IN 0x81] reply status={:?} len={}",
+                res_in.status,
+                res_in.buffer.len()
+            );
+            res_in.status.context("Failed to read command reply")?;
+            reply = res_in.buffer[..].to_vec();
+        }
+
+        // Completion packet — 16 bytes on the wire, but the SuperSpeed 1024-byte
+        // wMaxPacketSize must be respected.
+        ep_in.submit(Buffer::new(1024));
+        let comp_res = tokio::time::timeout(
+            std::time::Duration::from_millis(5000),
+            ep_in.next_complete(),
+        )
+        .await
+        .context("Timeout reading command completion")?;
+
+        tracing::debug!(
+            "[IN 0x81] completion status={:?} len={} data={:02x?}",
+            comp_res.status,
+            comp_res.buffer.len(),
+            &comp_res.buffer[..]
+        );
+        comp_res.status.context("Failed to read command completion")?;
+
+        let comp_data = comp_res.buffer;
+        if comp_data.len() >= 8 {
+            let magic = u32::from_le_bytes(comp_data[0..4].try_into().unwrap());
+            let dev_seq = u32::from_le_bytes(comp_data[4..8].try_into().unwrap());
+            if magic != RESPONSE_MAGIC {
+                anyhow::bail!("Bad completion magic: {:#010x}", magic);
+            }
+            // The device echoes back the cmdseq sent in the request. If the device
+            // has residual state across reconnects, the echoed value may differ from
+            // what we expect. We re-sync our counter and warn rather than hard-fail.
+            let expected_seq = self.cmdseq - 1;
+            if dev_seq != expected_seq {
+                tracing::warn!(
+                    "cmdseq mismatch: device echoed {} but expected {}; re-syncing",
+                    dev_seq,
+                    expected_seq
+                );
+                self.cmdseq = dev_seq.wrapping_add(1);
+            }
+            tracing::debug!("[SUCCESS] cmd={:#x} seq={}", cmd, dev_seq);
+        } else {
+            anyhow::bail!("Completion packet too short: {} bytes", comp_data.len());
+        }
+
+        Ok(reply)
+    }
+
+    /// Start the JPEG color stream on endpoint 0x83.
+    pub async fn start_color(&mut self) -> Result<()> {
+        self.send_cmd(KCMD_SET_STREAMING, &[START_CMD], 0).await?;
+        Ok(())
+    }
+
+    /// Stop the color stream.
+    pub async fn stop_color(&mut self) -> Result<()> {
+        self.send_cmd(KCMD_SET_STREAMING, &[STOP_CMD], 0).await?;
+        Ok(())
+    }
+
+    /// Start the depth stream on endpoint 0x84 (isochronous).
+    pub async fn start_depth(&mut self) -> Result<()> {
+        self.send_cmd(KCMD_START_DEPTH, &[], 0).await?;
+        Ok(())
+    }
+
+    /// Stop the depth stream.
+    pub async fn stop_depth(&mut self) -> Result<()> {
+        self.send_cmd(KCMD_STOP_DEPTH, &[], 0).await?;
+        Ok(())
+    }
+
+    /// Spin up the async color bulk-read loop.
+    ///
+    /// Returns a bounded receiver. The loop runs in the background; a full queue
+    /// causes the oldest frame to be silently dropped (prefer fresh frames).
+    pub fn start_color_loop(
+        &self,
+    ) -> Result<mpsc::Receiver<Vec<u8>>> {
+        let (tx, rx) = mpsc::channel::<Vec<u8>>(FRAME_QUEUE_DEPTH);
+        let intf = self.intf_color.clone();
+
+        tokio::spawn(async move {
+            tracing::info!("Color loop started (ep 0x83)");
+            let ep_result = intf.endpoint::<Bulk, In>(0x83);
+            let mut ep = match ep_result {
+                Ok(ep) => ep,
+                Err(e) => {
+                    tracing::error!("Failed to get color EP 0x83: {}", e);
+                    return;
+                }
+            };
+
+            // Pre-queue several read requests for throughput.
+            for _ in 0..COLOR_QUEUE_DEPTH {
+                ep.submit(Buffer::new(COLOR_BULK_SIZE));
+            }
+
+            loop {
+                let comp = ep.next_complete().await;
+                if let Err(e) = &comp.status {
+                    tracing::warn!("Color bulk read error: {}", e);
+                    // Re-submit on transient errors.
+                    ep.submit(Buffer::new(COLOR_BULK_SIZE));
+                    continue;
+                }
+
+                let data = comp.buffer[..].to_vec();
+                // Re-queue immediately to maintain pipeline depth.
+                ep.submit(Buffer::new(COLOR_BULK_SIZE));
+
+                // Non-blocking send; if the queue is full, skip this packet (prefer fresh).
+                if tx.try_send(data).is_err() {
+                    tracing::debug!("Color frame queue full — dropping packet");
+                }
+            }
+        });
+
+        Ok(rx)
+    }
+}

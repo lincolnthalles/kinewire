@@ -2,6 +2,14 @@
 
 Kinewire is a user-space daemon to use the Xbox One Kinect (a.k.a Kinect v2) as a webcam on Linux via PipeWire.
 
+## udev rules
+
+```bash
+echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02c4", MODE="0666"' | sudo tee /etc/udev/rules.d/99-kinect.rules
+echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02d8", MODE="0666"' | sudo tee -a /etc/udev/rules.d/99-kinect.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
 ## Acknowledgements
 
 This driver is based on the following discussions and source codes:
