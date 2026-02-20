@@ -13,6 +13,10 @@ use pipewire as pw;
 use pw::{properties::properties, spa};
 use spa::pod::Pod;
 
+use zune_core::colorspace::ColorSpace;
+use zune_core::options::DecoderOptions;
+use zune_jpeg::JpegDecoder;
+
 /// Maximum number of assembled JPEG frames buffered between the USB reader and
 /// the PipeWire thread. Older frames are dropped when the queue is full.
 const FRAME_QUEUE_DEPTH: usize = 4;
@@ -56,12 +60,12 @@ impl ColorSource {
 struct UserData {
     /// Receive end of the JPEG frame queue.
     frame_rx: mpsc::Receiver<Vec<u8>>,
-    /// TurboJPEG decompression handle
-    decompressor: turbojpeg::Decompressor,
     /// Bytes per pixel negotiated
     bpp: usize,
-    /// Pixel format negotiated
-    pixel_format: turbojpeg::PixelFormat,
+    /// Decoder options for zune_jpeg
+    decode_options: DecoderOptions,
+    /// Last successfully decoded frame for error recovery
+    last_frame: Vec<u8>,
 }
 
 fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::Result<()> {
@@ -88,14 +92,13 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
     )
     .map_err(|e| anyhow::anyhow!("PW stream: {}", e))?;
 
-    let decompressor = turbojpeg::Decompressor::new()
-        .map_err(|e| anyhow::anyhow!("Failed to init turbojpeg: {}", e))?;
+    let decode_options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::BGRA);
 
     let data = UserData {
         frame_rx,
-        decompressor,
         bpp: 4,
-        pixel_format: turbojpeg::PixelFormat::BGRA,
+        decode_options,
+        last_frame: vec![0u8; 1920 * 1080 * 4],
     };
     let s = stream_rc.clone();
     let _timer = mainloop.loop_().add_timer(move |_| {
@@ -134,10 +137,8 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
             );
 
             let user_data_bpp = 4;
-            let user_data_pixel_format = turbojpeg::PixelFormat::BGRA;
 
             user_data.bpp = user_data_bpp;
-            user_data.pixel_format = user_data_pixel_format;
         })
         .process(|stream, user_data| {
             // Called by PW each time a consumer wants a new buffer.
@@ -153,8 +154,7 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
 
             let dest = &mut datas[0];
 
-            // Pull the latest completed JPEG from the USB reader.
-            let frame = match user_data.frame_rx.try_recv() {
+            let mut frame = match user_data.frame_rx.try_recv() {
                 Ok(f) => f,
                 Err(_) => {
                     // No new frame yet — deliver an empty chunk so PW can
@@ -167,8 +167,28 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
                     return;
                 }
             };
+
+            // Drain any backed-up frames in the queue to ensure we only decode the freshest one.
+            // If decoding takes slightly longer than the frame interval, the queue can build up.
+            // Processing stale frames causes high latency, and dropping the newest ones at the USB layer causes jitter.
+            while let Ok(f) = user_data.frame_rx.try_recv() {
+                frame = f;
+            }
             let stride = 1920 * user_data.bpp;
             let copy_len = stride * 1080;
+
+            // The Kinect USB stream sometimes pads the final bulk packet with garbage
+            // after the actual JPEG End Of Image (EOI) marker `FF D9`.
+            // `zune-jpeg` is strict and will fail if it encounters this trailing garbage.
+            // We search backwards for the EOI marker and slice off the padding.
+            let mut valid_len = frame.len();
+            for i in (1..frame.len()).rev() {
+                if frame[i - 1] == 0xFF && frame[i] == 0xD9 {
+                    valid_len = i + 1;
+                    break;
+                }
+            }
+            let clean_frame = &frame[..valid_len];
 
             if let Some(slice) = dest.data() {
                 if slice.len() < copy_len {
@@ -181,18 +201,92 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
                     *chunk.size_mut() = 0;
                     return;
                 }
-                let img = turbojpeg::Image {
-                    pixels: &mut slice[..copy_len],
-                    width: 1920,
-                    pitch: stride,
-                    height: 1080,
-                    format: user_data.pixel_format,
-                };
-                if let Err(e) = user_data.decompressor.decompress(&frame, img) {
-                    tracing::error!("JPEG decode error: {}", e);
+                let mut decoder = JpegDecoder::new_with_options(
+                    std::io::Cursor::new(clean_frame),
+                    user_data.decode_options,
+                );
+
+                if let Err(e) = decoder.decode_headers() {
+                    tracing::error!("JPEG header decode error: {:?}", e);
                     let chunk = dest.chunk_mut();
                     *chunk.size_mut() = 0;
                     return;
+                }
+
+                let out_size = decoder.output_buffer_size().unwrap_or(0);
+                if out_size > slice.len() {
+                    tracing::error!(
+                        "JPEG output size {} exceeds PW buffer {}",
+                        out_size,
+                        slice.len()
+                    );
+                    let chunk = dest.chunk_mut();
+                    *chunk.size_mut() = 0;
+                    return;
+                }
+
+                let out_colorspace = decoder.output_colorspace().unwrap_or(ColorSpace::Unknown);
+
+                if out_colorspace == ColorSpace::BGRA {
+                    let res = decoder.decode_into(&mut slice[..out_size]);
+                    if let Err(e) = res {
+                        tracing::warn!("JPEG partial decode (stream continues): {:?}", e);
+                        // Copy the previous good frame to fill in any macroblocks that failed to decode.
+                        slice[..out_size].copy_from_slice(&user_data.last_frame[..out_size]);
+                    } else {
+                        // Save the good frame for future error recovery.
+                        user_data.last_frame[..out_size].copy_from_slice(&slice[..out_size]);
+                    }
+                } else {
+                    tracing::trace!(
+                        "decoder returned colorspace {:?}, converting to BGRA",
+                        out_colorspace
+                    );
+                    let mut decoded_data = vec![0u8; out_size];
+                    let decode_res = decoder.decode_into(&mut decoded_data);
+                    if let Err(e) = &decode_res {
+                        tracing::warn!(
+                            "JPEG fallback partial decode (stream continues): {:?}",
+                            e
+                        );
+                    }
+
+                    if out_colorspace == ColorSpace::RGB
+                        && decoded_data.len() == 1920 * 1080 * 3
+                    {
+                        for (i, pixel) in decoded_data.chunks_exact(3).enumerate() {
+                            let out_idx = i * 4;
+                            slice[out_idx] = pixel[2]; // B
+                            slice[out_idx + 1] = pixel[1]; // G
+                            slice[out_idx + 2] = pixel[0]; // R
+                            slice[out_idx + 3] = 255; // A
+                        }
+                    } else if out_colorspace == ColorSpace::RGBA
+                        && decoded_data.len() == 1920 * 1080 * 4
+                    {
+                        for (i, pixel) in decoded_data.chunks_exact(4).enumerate() {
+                            let out_idx = i * 4;
+                            slice[out_idx] = pixel[2]; // B
+                            slice[out_idx + 1] = pixel[1]; // G
+                            slice[out_idx + 2] = pixel[0]; // R
+                            slice[out_idx + 3] = pixel[3]; // A
+                        }
+                    } else {
+                        tracing::error!(
+                            "Unsupported output colorspace or dimension mismatch: {:?}",
+                            out_colorspace
+                        );
+                        let chunk = dest.chunk_mut();
+                        *chunk.size_mut() = 0;
+                        return;
+                    }
+
+                    // For the fallback path we also apply the last_frame recovery
+                    if decode_res.is_err() {
+                        slice[..out_size].copy_from_slice(&user_data.last_frame[..out_size]);
+                    } else {
+                        user_data.last_frame[..out_size].copy_from_slice(&slice[..out_size]);
+                    }
                 }
             } else {
                 tracing::error!("PW buffer not mapped to memory! (slice is None)");
@@ -214,7 +308,7 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
     use pw::spa::param::video::VideoFormat;
     // BGRx is commonly supported by OBS Linux capture
     let format_pod = build_format_pod(VideoFormat::BGRx)?;
-    let stride = (1920 * 4) as i32;
+    let stride = 1920 * 4;
     let size = stride * 1080;
     let buffers_pod = build_buffers_pod(size, stride, 4)?;
 
