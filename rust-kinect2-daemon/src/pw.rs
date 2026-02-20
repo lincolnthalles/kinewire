@@ -87,7 +87,7 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
     )
     .map_err(|e| anyhow::anyhow!("PW stream: {}", e))?;
 
-    let mut decompressor = turbojpeg::Decompressor::new()
+    let decompressor = turbojpeg::Decompressor::new()
         .map_err(|e| anyhow::anyhow!("Failed to init turbojpeg: {}", e))?;
 
     let data = UserData { frame_rx, decompressor };
@@ -113,30 +113,23 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
             let stride = 1920 * bpp;
             let size = stride * 1080;
 
-            let mut b = pw::spa::pod::builder::PodBuilderBuffer::new();
-            let mut builder = pw::spa::pod::builder::PodBuilder::new(&mut b);
+            let buffers_pod_bytes = match build_buffers_pod(size, stride, 4) {
+                Ok(b) => b,
+                Err(e) => {
+                    tracing::error!("Failed to build buffers pod: {}", e);
+                    return;
+                }
+            };
 
-            let params = [pw::spa::pod::object!(
-                &mut builder,
-                pw::spa::utils::SpaTypes::ObjectParamBuffers,
-                pw::spa::param::ParamType::Buffers,
-                pw::spa::pod::property!(
-                    pw::spa::param::buffers::BuffersProperties::Size,
-                    Int,
-                    size
-                ),
-                pw::spa::pod::property!(
-                    pw::spa::param::buffers::BuffersProperties::Stride,
-                    Int,
-                    stride
-                ),
-                pw::spa::pod::property!(
-                    pw::spa::param::buffers::BuffersProperties::Buffers,
-                    Int,
-                    4
-                )
-            )];
+            let pod = match pw::spa::pod::Pod::from_bytes(&buffers_pod_bytes) {
+                Some(p) => p,
+                None => {
+                    tracing::error!("Failed to parse buffers pod");
+                    return;
+                }
+            };
 
+            let mut params = [pod];
             if let Err(e) = stream.update_params(&mut params[..]) {
                 tracing::error!("Failed to update PW buffers params: {}", e);
             }
@@ -175,7 +168,7 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
                 return;
             }
 
-            if let Some(slice) = dest.data_mut() {
+            if let Some(slice) = dest.data() {
                 let img = turbojpeg::Image {
                     pixels: &mut slice[..copy_len],
                     width: 1920,
@@ -264,6 +257,39 @@ fn build_format_pod() -> anyhow::Result<Vec<u8>> {
         &Value::Object(obj),
     )
     .map_err(|e| anyhow::anyhow!("Pod serialize: {}", e))?
+    .0
+    .into_inner();
+
+    Ok(bytes)
+}
+
+fn build_buffers_pod(size: i32, stride: i32, buffers: i32) -> anyhow::Result<Vec<u8>> {
+    use pw::spa::pod::{object, property, serialize::PodSerializer, Value};
+    use pw::spa::utils::SpaTypes;
+
+    struct BufProp(u32);
+    impl BufProp {
+        fn as_raw(&self) -> u32 {
+            self.0
+        }
+    }
+
+    let obj = object!(
+        SpaTypes::ObjectParamBuffers,
+        pw::spa::param::ParamType::Buffers,
+        // SPA_PARAM_BUFFERS_buffers = 1
+        property!(BufProp(1), Int, buffers),
+        // SPA_PARAM_BUFFERS_size = 3
+        property!(BufProp(3), Int, size),
+        // SPA_PARAM_BUFFERS_stride = 4
+        property!(BufProp(4), Int, stride)
+    );
+
+    let bytes = PodSerializer::serialize(
+        std::io::Cursor::new(Vec::new()),
+        &Value::Object(obj),
+    )
+    .map_err(|e| anyhow::anyhow!("Buffers pod serialize: {}", e))?
     .0
     .into_inner();
 
