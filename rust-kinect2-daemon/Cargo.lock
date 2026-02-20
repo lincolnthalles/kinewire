@@ -541,6 +541,7 @@ name = "rust-kinect2-daemon"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "libc",
  "nusb",
  "pipewire",
  "serde",

@@ -7,6 +7,7 @@ pub mod parser;
 pub mod protocol;
 pub mod pw;
 pub mod usb;
+pub mod v4l2;
 
 /// How long to wait before retrying after a disconnect (seconds).
 const RECONNECT_DELAY_SECS: u64 = 3;
@@ -22,9 +23,10 @@ async fn main() -> Result<()> {
 
     info!("Kinect V2 Daemon Starting...");
 
-    // Start the PipeWire color source node once — it persists across reconnects.
-    let color_source = pw::ColorSource::start("kinect2-color")?;
-    info!("PipeWire color node 'kinect2-color' started");
+    // Start the V4L2 loopback color source — writes MJPEG frames to /dev/video2
+    // which PipeWire then exposes as a proper Video/Source node.
+    let color_source = v4l2::ColorSource::start("/dev/video2")?;
+    info!("V4L2 loopback '/dev/video2' ready (MJPEG 1920×1080)");
 
     // Use a cancellation flag shared between the reconnect loop and the
     // SIGINT handler.
@@ -65,7 +67,7 @@ async fn main() -> Result<()> {
 /// Returns `Ok(())` on clean shutdown, `Err` on device disconnect/error so the
 /// caller can retry.
 async fn run_device_session(
-    color_source: &pw::ColorSource,
+    color_source: &v4l2::ColorSource,
     shutdown: &std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<()> {
     let mut kinect = usb::KinectDevice::connect().await?;
