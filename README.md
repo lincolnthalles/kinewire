@@ -10,6 +10,17 @@ echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02d8", MODE="0
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
+## Getting a flamegraph
+
+```bash
+RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release
+
+timeout 15s flamegraph -- target/release/kinewire
+
+flamegraph --perfdata perf.data -o flamegraph-x86_64_v3-turbojpeg.svg
+
+```
+
 ## Acknowledgements
 
 This driver is based on the following discussions and source codes:
