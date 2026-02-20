@@ -19,9 +19,9 @@
 
 ## 4. Parameter & Calibration Loading
 
-- [ ] 4.1 Implement reading parameters (Color/Depth parameters, P0 Tables) via `KCMD_READ_DATA_PAGE` (`CAL-1`)
-- [ ] 4.2 Create structs and parsing logic for calibration data, deriving `Serialize` (`CAL-1`, `CAL-2`)
-- [ ] 4.3 Validate that malformed/incomplete parameter pages fail safely with actionable logs (`CAL-1`)
+- [x] 4.1 Implement reading parameters (Color/Depth parameters, P0 Tables) via `KCMD_READ_DATA_PAGE` (`CAL-1`)
+- [x] 4.2 Create structs and parsing logic for calibration data, deriving `Serialize` (`CAL-1`, `CAL-2`)
+- [x] 4.3 Validate that malformed/incomplete parameter pages fail safely with actionable logs (`CAL-1`)
 
 ## 5. Stream Parsing
 

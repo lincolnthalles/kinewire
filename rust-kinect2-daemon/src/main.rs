@@ -1,5 +1,6 @@
 use anyhow::Result;
 
+pub mod calibration;
 pub mod protocol;
 pub mod usb;
 
@@ -19,7 +20,6 @@ async fn main() -> Result<()> {
         Err(e) => {
             tracing::error!("Could not connect to Kinect V2: {}", e);
             if let Ok(devs) = nusb::list_devices().await {
-                tracing::info!("Discovered devices:");
                 for dev in devs {
                     tracing::info!("  {:04x}:{:04x}", dev.vendor_id(), dev.product_id());
                 }
@@ -27,6 +27,15 @@ async fn main() -> Result<()> {
             return Ok(());
         }
     };
+
+    // Read calibration parameters before starting streams.
+    match kinect.read_calibration().await {
+        Ok(cal) => {
+            let json = serde_json::to_string_pretty(&cal)?;
+            tracing::info!("Calibration:\n{}", json);
+        }
+        Err(e) => tracing::warn!("Could not read calibration: {}", e),
+    }
 
     // Start device streams.
     kinect.start_color().await?;

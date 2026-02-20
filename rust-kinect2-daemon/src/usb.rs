@@ -122,7 +122,10 @@ impl KinectDevice {
 
         let mut reply = Vec::new();
         if reply_len > 0 {
-            ep_in.submit(Buffer::new(reply_len));
+            // SuperSpeed wMaxPacketSize on ep 0x81 is 1024 bytes; submitting a buffer
+            // smaller than that produces InvalidArgument. Round up and slice afterwards.
+            let buf_size = ((reply_len + 1023) / 1024) * 1024;
+            ep_in.submit(Buffer::new(buf_size));
             let res_in = tokio::time::timeout(
                 std::time::Duration::from_millis(5000),
                 ep_in.next_complete(),
@@ -135,7 +138,8 @@ impl KinectDevice {
                 res_in.buffer.len()
             );
             res_in.status.context("Failed to read command reply")?;
-            reply = res_in.buffer[..].to_vec();
+            let actual = res_in.buffer.len().min(reply_len);
+            reply = res_in.buffer[..actual].to_vec();
         }
 
         // Completion packet — 16 bytes on the wire, but the SuperSpeed 1024-byte
@@ -254,5 +258,39 @@ impl KinectDevice {
         });
 
         Ok(rx)
+    }
+
+    /// Read factory calibration parameters from the device (color, depth).
+    ///
+    /// Page layout mirrors the `sd_private_ioctl` table in `legacy_dkms/src/kinect2.c`:
+    /// - page 0x04: color camera params
+    /// - page 0x03: depth camera params
+    pub async fn read_calibration(&mut self) -> Result<crate::calibration::Calibration> {
+        use crate::calibration::{parse_color_param, parse_depth_param, Calibration};
+
+        let color_size = 1 + 4 * 26; // 1 u8 + 26 f32s
+        let depth_size = 4 * 10;    // 10 f32s
+
+        tracing::info!("Reading color calibration page (0x04)...");
+        let color_buf = self
+            .send_cmd(KCMD_READ_DATA_PAGE, &[0x04], color_size)
+            .await
+            .context("Failed to read color camera params")?;
+
+        tracing::info!("Reading depth calibration page (0x03)...");
+        let depth_buf = self
+            .send_cmd(KCMD_READ_DATA_PAGE, &[0x03], depth_size)
+            .await
+            .context("Failed to read depth camera params")?;
+
+        let color = parse_color_param(&color_buf)
+            .context("Failed to parse color camera params")?;
+        let depth = parse_depth_param(&depth_buf)
+            .context("Failed to parse depth camera params")?;
+
+        tracing::debug!("Color params: {:?}", color);
+        tracing::debug!("Depth params: {:?}", depth);
+
+        Ok(Calibration { color, depth })
     }
 }
