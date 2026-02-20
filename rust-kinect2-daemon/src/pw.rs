@@ -56,6 +56,8 @@ impl ColorSource {
 struct UserData {
     /// Receive end of the JPEG frame queue.
     frame_rx: mpsc::Receiver<Vec<u8>>,
+    /// TurboJPEG decompression handle
+    decompressor: turbojpeg::Decompressor,
 }
 
 fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::Result<()> {
@@ -77,20 +79,25 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
             *pw::keys::MEDIA_ROLE        => "Camera",
             *pw::keys::NODE_NAME         => node_name,
             *pw::keys::NODE_DESCRIPTION  => "Kinect V2 Color Camera",
-            // OBS and other PW clients discover camera sources via Video/Source.
             "media.class"                => "Video/Source",
+            "device.api"                 => "v4l2",
+            "node.driver"                => "true",
+            "object.path"                => "v4l2:/dev/video_kinect",
         },
     )
     .map_err(|e| anyhow::anyhow!("PW stream: {}", e))?;
 
-    let data = UserData { frame_rx };
+    let mut decompressor = turbojpeg::Decompressor::new()
+        .map_err(|e| anyhow::anyhow!("Failed to init turbojpeg: {}", e))?;
+
+    let data = UserData { frame_rx, decompressor };
 
     let _listener = stream
         .add_local_listener_with_user_data(data)
         .state_changed(|_, _, old, new| {
             tracing::info!("PW stream state: {:?} → {:?}", old, new);
         })
-        .param_changed(|_, _user_data, id, param| {
+        .param_changed(|stream, _user_data, id, param| {
             let Some(param) = param else { return };
             if id != spa::param::ParamType::Format.as_raw() {
                 return;
@@ -100,11 +107,44 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
                 id,
                 param.as_bytes().len()
             );
+
+            // Calculate buffer sizes for uncompressed RGB (1920x1080)
+            let bpp = 3; // RGB is 3 bytes per pixel
+            let stride = 1920 * bpp;
+            let size = stride * 1080;
+
+            let mut b = pw::spa::pod::builder::PodBuilderBuffer::new();
+            let mut builder = pw::spa::pod::builder::PodBuilder::new(&mut b);
+
+            let params = [pw::spa::pod::object!(
+                &mut builder,
+                pw::spa::utils::SpaTypes::ObjectParamBuffers,
+                pw::spa::param::ParamType::Buffers,
+                pw::spa::pod::property!(
+                    pw::spa::param::buffers::BuffersProperties::Size,
+                    Int,
+                    size
+                ),
+                pw::spa::pod::property!(
+                    pw::spa::param::buffers::BuffersProperties::Stride,
+                    Int,
+                    stride
+                ),
+                pw::spa::pod::property!(
+                    pw::spa::param::buffers::BuffersProperties::Buffers,
+                    Int,
+                    4
+                )
+            )];
+
+            if let Err(e) = stream.update_params(&mut params[..]) {
+                tracing::error!("Failed to update PW buffers params: {}", e);
+            }
         })
         .process(|stream, user_data| {
             // Called by PW each time a consumer wants a new buffer.
             let Some(mut buf) = stream.dequeue_buffer() else {
-                tracing::debug!("PW: no free buffers");
+                tracing::trace!("PW: no free buffers");
                 return;
             };
 
@@ -126,24 +166,40 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
 
             let dest = &mut datas[0];
             let max = dest.as_raw().maxsize as usize;
-            let copy_len = frame.len().min(max);
 
-            if let Some(slice) = dest.data() {
-                slice[..copy_len].copy_from_slice(&frame[..copy_len]);
+            let stride = 1920 * 3;
+            let copy_len = stride * 1080;
+
+            if max < copy_len {
+                tracing::error!("PW buffer too small! (max {}, need {})", max, copy_len);
+                return;
             }
+
+            if let Some(slice) = dest.data_mut() {
+                let img = turbojpeg::Image {
+                    pixels: &mut slice[..copy_len],
+                    width: 1920,
+                    pitch: stride,
+                    height: 1080,
+                    format: turbojpeg::PixelFormat::RGB,
+                };
+                if let Err(e) = user_data.decompressor.decompress(&frame, img) {
+                    tracing::error!("JPEG decode error: {}", e);
+                    return;
+                }
+            }
+
             let chunk = dest.chunk_mut();
             *chunk.offset_mut() = 0;
-            *chunk.stride_mut() = 0; // JPEG is not strided
+            *chunk.stride_mut() = stride as i32;
             *chunk.size_mut() = copy_len as u32;
 
-            tracing::debug!("PW: delivered JPEG frame {} bytes", copy_len);
+            tracing::trace!("PW: delivered frame ({} bytes)", copy_len);
         })
         .register()
         .map_err(|e| anyhow::anyhow!("PW register: {}", e))?;
 
-    // Advertise EnumFormat: video/x-jpeg, 1920×1080, variable framerate.
-    // PipeWire clients negotiate a concrete format from this enum.
-    let format_pod = build_jpeg_format_pod()?;
+    let format_pod = build_format_pod()?;
     let mut params = [Pod::from_bytes(&format_pod)
         .ok_or_else(|| anyhow::anyhow!("Invalid format pod"))?];
 
@@ -151,9 +207,7 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
         .connect(
             spa::utils::Direction::Output,
             None,
-            // ALLOC_BUFFERS: PipeWire allocates the SHM buffers; our process
-            // callback writes JPEG data directly into the mapped memory.
-            pw::stream::StreamFlags::ALLOC_BUFFERS,
+            pw::stream::StreamFlags::ALLOC_BUFFERS | pw::stream::StreamFlags::DRIVER,
             &mut params,
         )
         .map_err(|e| anyhow::anyhow!("PW stream connect: {}", e))?;
@@ -163,28 +217,46 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
     Ok(())
 }
 
-/// Build a serialized SPA EnumFormat Pod advertising MJPEG at 1920×1080 @ 30fps.
-///
-/// Uses fixed scalar values (no Choice/Range wrappers) so that OBS and other
-/// clients can successfully negotiate the format without entering an "unknown"
-/// state.
-fn build_jpeg_format_pod() -> anyhow::Result<Vec<u8>> {
+fn build_format_pod() -> anyhow::Result<Vec<u8>> {
     use pw::spa::pod::{object, property, serialize::PodSerializer, Value};
     use pw::spa::param::format::FormatProperties as FP;
     use pw::spa::param::format::{MediaSubtype, MediaType};
+    use pw::spa::param::video::VideoFormat;
     use pw::spa::utils::{Fraction, Rectangle, SpaTypes};
 
-    // Fixed format — single option, no Choice wrapper.
-    // This is what a standard MJPEG V4L2 device advertises.
     let obj = object!(
         SpaTypes::ObjectParamFormat,
         pw::spa::param::ParamType::EnumFormat,
         property!(FP::MediaType,    Id, MediaType::Video),
-        property!(FP::MediaSubtype, Id, MediaSubtype::Mjpg),
-        // Fixed 1920×1080 — the Kinect V2 color camera native resolution.
-        property!(FP::VideoSize, Rectangle, Rectangle { width: 1920, height: 1080 }),
-        // Fixed 30 fps.
-        property!(FP::VideoFramerate, Fraction, Fraction { num: 30, denom: 1 }),
+        property!(FP::MediaSubtype, Id, MediaSubtype::Raw),
+        property!(FP::VideoFormat,
+            Choice,
+            Enum,
+            Id,
+            VideoFormat::YUY2,
+            VideoFormat::YUY2,
+            VideoFormat::RGB,
+            VideoFormat::RGBA,
+            VideoFormat::I420
+        ),
+        // Frame size choice enum
+        property!(FP::VideoSize,
+            Choice,
+            Enum,
+            Rectangle,
+            Rectangle { width: 1920, height: 1080 },
+            Rectangle { width: 1920, height: 1080 },
+            Rectangle { width: 1280, height: 720 },
+            Rectangle { width: 640, height: 480 }
+        ),
+        // Framerate choice enum
+        property!(FP::VideoFramerate,
+            Choice,
+            Enum,
+            Fraction,
+            Fraction { num: 30, denom: 1 },
+            Fraction { num: 30, denom: 1 }
+        ),
     );
 
     let bytes = PodSerializer::serialize(
