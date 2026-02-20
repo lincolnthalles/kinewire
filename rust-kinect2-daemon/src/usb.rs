@@ -120,30 +120,8 @@ impl KinectDevice {
             Err(_) => tracing::debug!("[OUT 0x02] timeout (expected on usbfs) — continuing"),
         }
 
-        let mut reply = Vec::new();
-        if reply_len > 0 {
-            // SuperSpeed wMaxPacketSize on ep 0x81 is 1024 bytes; submitting a buffer
-            // smaller than that produces InvalidArgument. Round up and slice afterwards.
-            let buf_size = ((reply_len + 1023) / 1024) * 1024;
-            ep_in.submit(Buffer::new(buf_size));
-            let res_in = tokio::time::timeout(
-                std::time::Duration::from_millis(5000),
-                ep_in.next_complete(),
-            )
-            .await
-            .context("Timeout reading command reply")?;
-            tracing::debug!(
-                "[IN 0x81] reply status={:?} len={}",
-                res_in.status,
-                res_in.buffer.len()
-            );
-            res_in.status.context("Failed to read command reply")?;
-            let actual = res_in.buffer.len().min(reply_len);
-            reply = res_in.buffer[..actual].to_vec();
-        }
-
-        // Completion packet — 16 bytes on the wire, but the SuperSpeed 1024-byte
-        // wMaxPacketSize must be respected.
+        // Completion packet — 16 bytes on the wire; arrives BEFORE the reply data.
+        // SuperSpeed wMaxPacketSize on ep 0x81 is 1024 bytes.
         ep_in.submit(Buffer::new(1024));
         let comp_res = tokio::time::timeout(
             std::time::Duration::from_millis(5000),
@@ -182,6 +160,28 @@ impl KinectDevice {
             tracing::debug!("[SUCCESS] cmd={:#x} seq={}", cmd, dev_seq);
         } else {
             anyhow::bail!("Completion packet too short: {} bytes", comp_data.len());
+        }
+
+        let mut reply = Vec::new();
+        if reply_len > 0 {
+            // SuperSpeed wMaxPacketSize on ep 0x81 is 1024 bytes; submitting a buffer
+            // smaller than that produces InvalidArgument. Round up and slice afterwards.
+            let buf_size = ((reply_len + 1023) / 1024) * 1024;
+            ep_in.submit(Buffer::new(buf_size));
+            let res_in = tokio::time::timeout(
+                std::time::Duration::from_millis(5000),
+                ep_in.next_complete(),
+            )
+            .await
+            .context("Timeout reading command reply")?;
+            tracing::debug!(
+                "[IN 0x81] reply status={:?} len={}",
+                res_in.status,
+                res_in.buffer.len()
+            );
+            res_in.status.context("Failed to read command reply")?;
+            let actual = res_in.buffer.len().min(reply_len);
+            reply = res_in.buffer[..actual].to_vec();
         }
 
         Ok(reply)

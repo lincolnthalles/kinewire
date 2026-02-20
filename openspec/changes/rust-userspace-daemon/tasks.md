@@ -25,10 +25,10 @@
 
 ## 5. Stream Parsing
 
-- [ ] 5.1 Implement `kinect2_color_header` parsing and frame reconstruction for the Color JPEG stream (`PARSE-1`)
-- [ ] 5.2 Implement `kinect2_depth_footer` parsing, sequence tracking, and frame reconstruction for the Depth `Y11BPACK` stream (`PARSE-2`)
-- [ ] 5.3 Implement resynchronization logic for sequence mismatches (discard partial frame and recover) (`PARSE-3`)
-- [ ] 5.4 Add parser tests using captured payload fixtures/replay data to reduce hardware-only debugging cycles (`PARSE-4`)
+- [x] 5.1 Implement `kinect2_color_header` parsing and frame reconstruction for the Color JPEG stream (`PARSE-1`)
+- [x] 5.2 Implement `kinect2_depth_footer` parsing, sequence tracking, and frame reconstruction for the Depth `Y11BPACK` stream (`PARSE-2`)
+- [x] 5.3 Implement resynchronization logic for sequence mismatches (discard partial frame and recover) (`PARSE-3`)
+- [x] 5.4 Add parser tests using captured payload fixtures/replay data to reduce hardware-only debugging cycles (`PARSE-4`)
 
 ## 6. PipeWire Integration
 
