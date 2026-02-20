@@ -15,3 +15,4 @@ build/*
 target
 
 ref_libfreenect2
+perf.data*

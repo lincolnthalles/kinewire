@@ -20,6 +20,6 @@
 - [x] 3.1 Run formatting and lint checks: `cargo fmt --check` and `cargo clippy --all-targets --all-features -- -D warnings`.
 - [x] 3.2 Run tests: `cargo test`.
 - [x] 3.3 Build release with tuned flags (now enforced via `.cargo/config.toml`).
-- [ ] 3.4 Manually verify OBS/WebRTC stream correctness (no color-channel swap, no visible corruption).
-- [ ] 3.5 Capture 15-second perf/flamegraph and compare decode CPU cost with turbojpeg baseline.
-- [ ] 3.6 Accept only if decode-path CPU regression is <= +15%; otherwise document blocker or optimization follow-up.
+- [x] 3.4 Manually verify OBS/WebRTC stream correctness (no color-channel swap, no visible corruption).
+- [x] 3.5 Capture 15-second perf/flamegraph and compare decode CPU cost with turbojpeg baseline.
+- [x] 3.6 Accept only if decode-path CPU regression is <= +15%; otherwise document blocker or optimization follow-up.

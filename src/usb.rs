@@ -278,8 +278,10 @@ impl KinectDevice {
         reply_len: usize,
         forced_seq: Option<u32>,
     ) -> Result<Vec<u8>> {
-        let mut req = PktRequest::default();
-        req.cmd = cmd;
+        let mut req = PktRequest {
+            cmd,
+            ..Default::default()
+        };
         let seq = forced_seq.unwrap_or(self.cmdseq);
         req.cmdseq = seq;
         if forced_seq.is_none() {
@@ -376,7 +378,7 @@ impl KinectDevice {
         if reply_len > 0 {
             // SuperSpeed wMaxPacketSize on ep 0x81 is 1024 bytes; submitting a buffer
             // smaller than that produces InvalidArgument. Round up and slice afterwards.
-            let buf_size = ((reply_len + 1023) / 1024) * 1024;
+            let buf_size = reply_len.div_ceil(1024) * 1024;
             ep_in.submit(Buffer::new(buf_size));
             let res_in = tokio::time::timeout(
                 std::time::Duration::from_millis(5000),
