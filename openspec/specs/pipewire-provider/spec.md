@@ -1,6 +1,55 @@
 # Purpose
 
-TBD: Overview of pipewire-provider capability
+Define how the daemon publishes Kinect color frames to PipeWire as a camera source that OBS/WebRTC clients can consume reliably.
 
 ## Requirements
 
+### Requirement PW-1: Camera Source Registration
+
+The daemon MUST register a PipeWire `Video/Source` node for Kinect color output.
+
+#### Scenario: Provider Initialization
+
+- **WHEN** the daemon starts
+- **THEN** it creates a color source stream named `Kinect V2 Color`
+- **AND THEN** the node is discoverable by PipeWire camera clients.
+
+### Requirement PW-2: Negotiated Raw Video Format
+
+The daemon MUST advertise a concrete raw output format suitable for OBS/WebRTC.
+
+#### Scenario: Format Negotiation
+
+- **WHEN** clients negotiate format
+- **THEN** the stream advertises raw `BGRx` at `1920x1080` and `30/1` framerate
+- **AND THEN** negotiated buffers are sized for uncompressed frames.
+
+### Requirement PW-3: Mappable Buffer Delivery
+
+The daemon MUST request mappable PipeWire buffers and write decoded frames into mapped memory.
+
+#### Scenario: Active Consumer
+
+- **WHEN** the stream transitions `Paused -> Streaming`
+- **THEN** the daemon dequeues output buffers
+- **AND THEN** writes decoded frame bytes into mapped data slices
+- **AND THEN** publishes chunk metadata (`offset`, `stride`, `size`) for each frame.
+
+### Requirement PW-4: Graph Driving
+
+The daemon MUST keep process callbacks advancing at camera framerate while clients are connected.
+
+#### Scenario: Process Triggering
+
+- **WHEN** the stream is configured as a driver stream
+- **THEN** a periodic trigger drives processing at approximately 30 fps.
+
+### Requirement PW-5: Backpressure Safety
+
+The daemon MUST avoid unbounded growth when PipeWire is slower than USB ingest.
+
+#### Scenario: Consumer Lag
+
+- **WHEN** no free PipeWire buffers or no new frames are available
+- **THEN** the daemon emits empty chunks or drops stale queued frames
+- **AND THEN** keeps the stream alive without crashing.

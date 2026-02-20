@@ -1,6 +1,61 @@
 # Purpose
 
-TBD: Overview of usb-transfer capability
+Define how the Rust daemon initializes Kinect V2 USB state, sends control commands, and sustains streaming reliably on Linux usbfs.
 
 ## Requirements
 
+### Requirement USB-1: Device Discovery and Interface Claiming
+
+The daemon MUST discover Kinect V2 devices by VID/PID and claim the control/color and depth interfaces.
+
+#### Scenario: Startup Device Bringup
+
+- **WHEN** the daemon starts a device session
+- **THEN** it locates `0x045e:0x02d8` or `0x045e:0x02c4`
+- **AND THEN** it opens the device and claims interface `0` (control/color) and `1` (depth).
+
+### Requirement USB-2: USB3 Link Initialization Sequence
+
+The daemon MUST execute the Kinect USB3 wake and power-state setup sequence before streaming.
+
+#### Scenario: Link Setup
+
+- **WHEN** interfaces are claimed
+- **THEN** it performs `SET_ISOCH_DELAY` and power-state setup (`SET_SEL` best-effort, `SET_FEATURE` U1/U2)
+- **AND THEN** it sets IR interface alt setting to `0`
+- **AND THEN** it applies function suspend state for the video interface.
+
+### Requirement USB-3: Command Transport over usbfs Quirk
+
+The daemon MUST tolerate Linux usbfs Bulk OUT timeout behavior while still validating command completion.
+
+#### Scenario: Command Submission
+
+- **WHEN** a command is sent on endpoint `0x02` and OUT completion times out
+- **THEN** the daemon treats the timeout as expected behavior
+- **AND THEN** it reads completion on endpoint `0x81`
+- **AND THEN** it validates `RESPONSE_MAGIC` before continuing.
+
+### Requirement USB-4: Command Sequence Handling
+
+The daemon MUST keep command sequencing stable and support fixed-sequence commands for compatibility.
+
+#### Scenario: Mixed Command Families
+
+- **WHEN** regular commands are sent
+- **THEN** the daemon increments command sequence and resynchronizes on mismatch.
+- **WHEN** compatibility commands require fixed sequence values
+- **THEN** the daemon can force a specific sequence (for LED command family behavior).
+
+### Requirement USB-5: Runtime Control Hooks
+
+The daemon MUST expose runtime USB control operations needed by the session lifecycle.
+
+#### Scenario: Session Start/Stop
+
+- **WHEN** a session starts
+- **THEN** it enables video transfer function state and can enable status LED.
+- **WHEN** depth starts
+- **THEN** it sets IR interface alt setting to `1`.
+- **WHEN** session stops
+- **THEN** it disables streaming, IR alt setting, video transfer function, and status LED.
