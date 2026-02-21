@@ -1,3 +1,4 @@
+use crate::parser::color::ColorParser;
 use crate::protocol::*;
 use anyhow::{Context, Result};
 use nusb::DeviceInfo;
@@ -12,7 +13,7 @@ const KINECT_PID_2: u16 = 0x02c4;
 const COLOR_BULK_SIZE: usize = 0x8000;
 
 // Number of concurrent in-flight USB read requests to queue for color.
-const COLOR_QUEUE_DEPTH: usize = 8;
+const COLOR_QUEUE_DEPTH: usize = 16;
 
 // Bounded frame queue depth — backpressure point before dropping frames.
 pub const FRAME_QUEUE_DEPTH: usize = 4;
@@ -425,8 +426,9 @@ impl KinectDevice {
 
     /// Spin up the async color bulk-read loop.
     ///
-    /// Returns a bounded receiver. The loop runs in the background; a full queue
-    /// causes the oldest frame to be silently dropped (prefer fresh frames).
+    /// Returns a bounded receiver of complete JPEG frames. Parsing is done in
+    /// this task so backpressure only ever drops whole frames, never partial USB
+    /// packets.
     pub fn start_color_loop(&self) -> Result<mpsc::Receiver<Vec<u8>>> {
         let (tx, rx) = mpsc::channel::<Vec<u8>>(FRAME_QUEUE_DEPTH);
         let intf = self.intf_color.clone();
@@ -447,6 +449,8 @@ impl KinectDevice {
                 ep.submit(Buffer::new(COLOR_BULK_SIZE));
             }
 
+            let mut parser = ColorParser::new();
+
             loop {
                 let comp = ep.next_complete().await;
                 if let Err(e) = &comp.status {
@@ -460,9 +464,11 @@ impl KinectDevice {
                 // Re-queue immediately to maintain pipeline depth.
                 ep.submit(Buffer::new(COLOR_BULK_SIZE));
 
-                // Non-blocking send; if the queue is full, skip this packet (prefer fresh).
-                if tx.try_send(data).is_err() {
-                    tracing::debug!("Color frame queue full — dropping packet");
+                if let Some(frame) = parser.push(&data) {
+                    // Non-blocking send; if the queue is full, skip this frame (prefer fresh).
+                    if tx.try_send(frame).is_err() {
+                        tracing::debug!("Color frame queue full — dropping frame");
+                    }
                 }
             }
         });

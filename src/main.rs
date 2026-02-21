@@ -104,7 +104,7 @@ async fn run_device_session(
     info!("Depth stream started");
 
     let mut color_rx = kinect.start_color_loop()?;
-    let mut color_parser = parser::color::ColorParser::new();
+    let mut frames_completed: u64 = 0;
     info!("Running — Ctrl-C to stop");
 
     loop {
@@ -115,25 +115,20 @@ async fn run_device_session(
         // Poll with a short timeout so we can check the shutdown flag regularly.
         match tokio::time::timeout(std::time::Duration::from_millis(100), color_rx.recv()).await
         {
-            Ok(Some(pkt)) => {
-                if let Some(jpeg) = color_parser.push(&pkt) {
-                    tracing::debug!(
-                        "Frame {} — {} bytes",
-                        color_parser.frames_completed,
-                        jpeg.len()
-                    );
+            Ok(Some(jpeg)) => {
+                frames_completed += 1;
+                tracing::debug!("Frame {} — {} bytes", frames_completed, jpeg.len());
 
-                    if color_parser.frames_completed == 1 {
-                        if let Err(e) = std::fs::write("/tmp/kinect2_first_frame.jpeg", &jpeg) {
-                            tracing::error!("Failed to save test frame: {}", e);
-                        } else {
-                            tracing::info!("Saved test frame to /tmp/kinect2_first_frame.jpeg");
-                        }
+                if frames_completed == 1 {
+                    if let Err(e) = std::fs::write("/tmp/kinect2_first_frame.jpeg", &jpeg) {
+                        tracing::error!("Failed to save test frame: {}", e);
+                    } else {
+                        tracing::info!("Saved test frame to /tmp/kinect2_first_frame.jpeg");
                     }
-
-                    // Non-blocking: drop if PW is behind.
-                    let _ = color_source.frame_tx.try_send(jpeg);
                 }
+
+                // Non-blocking: drop if PW is behind.
+                let _ = color_source.frame_tx.try_send(jpeg);
             }
             Ok(None) => {
                 // Channel closed — camera disconnected.
@@ -145,10 +140,7 @@ async fn run_device_session(
         }
     }
 
-    info!(
-        "Session complete: {} JPEG frames, {} dropped.",
-        color_parser.frames_completed, color_parser.frames_dropped,
-    );
+    info!("Session complete: {} JPEG frames.", frames_completed);
 
     let _ = kinect.stop_color().await;
     let _ = kinect.stop_depth().await;
