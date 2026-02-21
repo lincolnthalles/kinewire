@@ -2,39 +2,84 @@
 
 Kinewire is a user-space daemon to use the Xbox One Kinect (a.k.a Kinect v2) as a webcam on Linux via PipeWire.
 
-## udev rules
+The daemon runs under 15 MB of RAM and idles with very low CPU usage. It turns the Kinect off when no clients are connected for 10 seconds and turns it back on when a client connects to the camera.
+
+## Usage
+
+As PipeWire video capture is relatively new, many applications still don't support it.
+
+To overcome this, use OBS Studio to source the Kinect V2 video and share it with other applications via its virtual camera feature.
+
+## Requirements
+
+- Kinect v2
+- Debian or RHEL-based Linux desktop with PipeWire
+- A x86-64-v3 CPU: Intel Haswell (4th gen) / AMD Excavator (2015+) and newer.
+
+## Installation
+
+Pre-built packages are available on the [Releases](https://github.com/lincolnthalles/kinewire/releases) page.
+
+### Debian / Ubuntu
+
+Download the latest `.deb` package and install it:
 
 ```bash
-echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02c4", MODE="0666"' | sudo tee /etc/udev/rules.d/99-kinect.rules
-echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02d8", MODE="0666"' | sudo tee -a /etc/udev/rules.d/99-kinect.rules
-sudo udevadm control --reload-rules && sudo udevadm trigger
+sudo dpkg -i kinewire_*.deb
+# Or using apt:
+# sudo apt install ./kinewire_*.deb
 ```
 
-## Getting a flamegraph
+### Fedora / RHEL
 
-The project is configured to build for `x86-64-v3` by default (via `.cargo/config.toml`).
+Download the latest `.rpm` package and install it:
 
 ```bash
-cargo build --release
+sudo dnf install ./kinewire-*.rpm
+```
 
-timeout 15s flamegraph -- target/release/kinewire
+### After installing the package
 
-flamegraph --perfdata perf.data -o flamegraph.svg
+Enable and start the service for your user:
+
+```bash
+systemctl --user enable --now kinewire
+```
+
+### From Source (Development)
+
+You can build and install directly from source using [`just`](https://just.systems). Make sure [rust](https://rustup.rs) is set up.
+
+```bash
+# Build the binary
+just build
+
+# Install binary, udev rules, and systemd unit (requires sudo)
+just install
+
+# Enable the service for your user
+systemctl --user enable --now kinewire
+```
+
+To uninstall:
+
+```bash
+just uninstall
 ```
 
 ## Acknowledgements
 
-This driver is based on the following discussions and source codes:
+This project is based on the following discussions and source codes:
 
-* [libfreenect2](https://github.com/OpenKinect/libfreenect2)
-* [Analyzing Kinect 2 ISO data](https://groups.google.com/g/openkinect/c/8Aa8ab3aAs4)
-* [yoshimoto/gspca-kinect2](https://github.com/yoshimoto/gspca-kinect2)
-* [grandchild/gspca-kinect2](https://github.com/grandchild/gspca-kinect2)
-* [jm2/gspca-kinect2](https://github.com/jm2/gspca-kinect2)
+- [Analyzing Kinect 2 ISO data](https://groups.google.com/g/openkinect/c/8Aa8ab3aAs4)
+- [libfreenect2](https://github.com/OpenKinect/libfreenect2)
+- [yoshimoto/gspca-kinect2](https://github.com/yoshimoto/gspca-kinect2)
+- [grandchild/gspca-kinect2](https://github.com/grandchild/gspca-kinect2)
+- [jm2/gspca-kinect2](https://github.com/jm2/gspca-kinect2)
 
 ```text
-├─ libfreenect2
 ├─ Analyzing Kinect 2 ISO data
+├─ libfreenect2
 └─ yoshimoto/gspca-kinect2
    └── grandchild/gspca-kinect2
        └── jm2/gspca-kinect2

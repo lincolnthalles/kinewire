@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+
+# Reload udev rules to remove the deleted permissions
+udevadm control --reload-rules || true
+
+if [ "$1" = "remove" ]; then
+    echo "Kinewire has been removed."
+    echo "If the service is still running for your user, you may want to run:"
+    echo "  systemctl --user stop kinewire"
+fi
+
+exit 0

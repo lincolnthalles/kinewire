@@ -2,6 +2,9 @@
 name = "kinewire"
 version = "0.1.0"
 edition = "2024"
+description = "Kinewire is a user-space daemon that exposes the Kinect V2 as a PipeWire video source."
+license = "GPL-2.0-or-later"
+publish = false
 
 [dependencies]
 anyhow = "1.0.101"
@@ -16,3 +19,46 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 zune-core = "0.5.1"
 zune-jpeg = "0.5.12"
+
+[package.metadata.deb]
+copyright = "© Lincoln Nogueira"
+maintainer-scripts = "packaging"
+assets = [
+    ["target/release/kinewire", "usr/bin/", "755"],
+    ["packaging/99-kinewire.rules", "usr/lib/udev/rules.d/", "644"],
+    ["packaging/kinewire.service", "usr/lib/systemd/user/", "644"],
+]
+depends = "pipewire (>= 0.3.34)"
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/kinewire", dest = "/usr/bin/kinewire", mode = "755" },
+    { source = "packaging/99-kinewire.rules", dest = "/usr/lib/udev/rules.d/99-kinewire.rules", mode = "644" },
+    { source = "packaging/kinewire.service", dest = "/usr/lib/systemd/user/kinewire.service", mode = "644" },
+]
+post_install_script = """
+/usr/bin/udevadm control --reload-rules || true
+/usr/bin/udevadm trigger || true
+
+echo ""
+echo "======================================================================"
+echo "Kinewire has been installed successfully."
+echo "To enable the service for your current user, run:"
+echo ""
+echo "  systemctl --user enable --now kinewire"
+echo ""
+echo "Note: PipeWire is user-level, so do not run this as root / with sudo."
+echo "======================================================================"
+echo ""
+"""
+post_uninstall_script = """
+if [ $1 -eq 0 ]; then
+    /usr/bin/udevadm control --reload-rules || true
+    echo "Kinewire has been removed."
+    echo "If the service is still running for your user, you may want to run:"
+    echo "  systemctl --user stop kinewire"
+fi
+"""
+
+[package.metadata.generate-rpm.requires]
+pipewire = ">= 0.3.34"

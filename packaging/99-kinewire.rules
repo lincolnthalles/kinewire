@@ -1,0 +1,5 @@
+# Microsoft Kinect V2
+# Vendor: 045e, Product: 02c4 (NUI Sensor)
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02c4", MODE="0666", TAG+="uaccess"
+# Vendor: 045e, Product: 02d8 (NUI Audio)
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02d8", MODE="0666", TAG+="uaccess"

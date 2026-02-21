@@ -1,0 +1,19 @@
+#!/bin/sh
+set -e
+
+# Reload udev rules to apply the new permissions
+udevadm control --reload-rules || true
+udevadm trigger || true
+
+echo ""
+echo "======================================================================"
+echo "Kinewire has been installed successfully."
+echo "To enable the service for your current user, run:"
+echo ""
+echo "  systemctl --user enable --now kinewire"
+echo ""
+echo "Note: PipeWire is user-level, so do not run this as root / with sudo."
+echo "======================================================================"
+echo ""
+
+exit 0

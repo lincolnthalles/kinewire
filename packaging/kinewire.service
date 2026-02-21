@@ -1,0 +1,13 @@
+[Unit]
+Description=Kinewire Daemon: Kinect V2 PipeWire integration
+After=pipewire.service
+Requires=pipewire.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/kinewire
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
