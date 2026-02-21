@@ -1,4 +1,5 @@
 use anyhow::Result;
+use std::time::{Duration, Instant};
 use tokio::signal;
 use tracing::info;
 
@@ -10,6 +11,59 @@ pub mod usb;
 
 /// How long to wait before retrying after a disconnect (seconds).
 const RECONNECT_DELAY_SECS: u64 = 3;
+const IDLE_STANDBY_SECS: u64 = 10;
+
+#[derive(Debug, Clone, Copy)]
+enum SessionState {
+    Standby,
+    Active,
+    IdlePending { since: Instant },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SessionAction {
+    None,
+    EnterIdlePending,
+    CancelIdle,
+    EnterStandby,
+    Wake,
+}
+
+fn next_state(
+    state: SessionState,
+    clients_active: bool,
+    now: Instant,
+    idle_timeout: Duration,
+) -> (SessionState, SessionAction) {
+    match state {
+        SessionState::Standby => {
+            if clients_active {
+                (SessionState::Active, SessionAction::Wake)
+            } else {
+                (SessionState::Standby, SessionAction::None)
+            }
+        }
+        SessionState::Active => {
+            if clients_active {
+                (SessionState::Active, SessionAction::None)
+            } else {
+                (
+                    SessionState::IdlePending { since: now },
+                    SessionAction::EnterIdlePending,
+                )
+            }
+        }
+        SessionState::IdlePending { since } => {
+            if clients_active {
+                (SessionState::Active, SessionAction::CancelIdle)
+            } else if now.duration_since(since) >= idle_timeout {
+                (SessionState::Standby, SessionAction::EnterStandby)
+            } else {
+                (SessionState::IdlePending { since }, SessionAction::None)
+            }
+        }
+    }
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -76,16 +130,6 @@ async fn run_device_session(
     let mut kinect = usb::KinectDevice::connect().await?;
     info!("Connected to Kinect V2");
 
-    kinect.set_video_transfer_function_state(true).await?;
-    info!("USB video transfer function enabled");
-    if let Err(e) = kinect.set_status_led(true).await {
-        tracing::warn!("Could not enable status LED: {}", e);
-    }
-
-    // Reset any residual streaming state from previous runs.
-    let _ = kinect.stop_color().await;
-    let _ = kinect.stop_depth().await;
-
     // Read factory calibration.
     match kinect.read_calibration().await {
         Ok(cal) => info!(
@@ -95,7 +139,108 @@ async fn run_device_session(
         Err(e) => tracing::warn!("Could not read calibration: {}", e),
     }
 
-    // Start device streams.
+    let mut state = SessionState::Standby;
+    let mut color_loop: Option<usb::ColorLoop> = None;
+    let mut frames_completed: u64 = 0;
+
+    if color_source.has_active_clients() {
+        color_loop = Some(start_streaming(&mut kinect).await?);
+        state = SessionState::Active;
+        info!("Client demand detected at startup: streaming active");
+    } else {
+        info!("No active PipeWire clients at startup: entering standby until demand appears");
+    }
+
+    info!("Running - Ctrl-C to stop");
+
+    loop {
+        if shutdown.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
+        }
+
+        let now = Instant::now();
+        let clients_active = color_source.has_active_clients();
+        let (next, action) = next_state(
+            state,
+            clients_active,
+            now,
+            Duration::from_secs(IDLE_STANDBY_SECS),
+        );
+        state = next;
+
+        match action {
+            SessionAction::None => {}
+            SessionAction::EnterIdlePending => {
+                info!(
+                    "No active clients detected: starting {}s standby timer",
+                    IDLE_STANDBY_SECS
+                );
+            }
+            SessionAction::CancelIdle => {
+                info!("Client activity resumed before idle timeout: staying active");
+            }
+            SessionAction::EnterStandby => {
+                info!(
+                    "No active clients for {}s: entering standby and stopping Kinect streams",
+                    IDLE_STANDBY_SECS
+                );
+                stop_streaming(&mut kinect, &mut color_loop).await;
+            }
+            SessionAction::Wake => {
+                info!("Client activity detected: waking Kinect streams");
+                color_loop = Some(start_streaming(&mut kinect).await?);
+            }
+        }
+
+        // Poll with a short timeout so we can check the shutdown flag regularly.
+        if let Some(color_rx) = color_loop.as_mut() {
+            match tokio::time::timeout(Duration::from_millis(100), color_rx.recv()).await {
+                Ok(Some(jpeg)) => {
+                    frames_completed += 1;
+                    tracing::debug!("Frame {} - {} bytes", frames_completed, jpeg.len());
+
+                    if frames_completed == 1 {
+                        if let Err(e) = std::fs::write("/tmp/kinect2_first_frame.jpeg", &jpeg) {
+                            tracing::error!("Failed to save test frame: {}", e);
+                        } else {
+                            tracing::info!("Saved test frame to /tmp/kinect2_first_frame.jpeg");
+                        }
+                    }
+
+                    // Non-blocking: drop if PW is behind.
+                    let _ = color_source.frame_tx.try_send(jpeg);
+                }
+                Ok(None) => {
+                    anyhow::bail!("Color frame channel closed (device disconnected)");
+                }
+                Err(_timeout) => {
+                    // No packet in 100 ms - loop to check shutdown and state.
+                }
+            }
+        } else {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    info!("Session complete: {} JPEG frames.", frames_completed);
+
+    stop_streaming(&mut kinect, &mut color_loop).await;
+    info!("Streams stopped");
+
+    Ok(())
+}
+
+async fn start_streaming(kinect: &mut usb::KinectDevice) -> Result<usb::ColorLoop> {
+    kinect.set_video_transfer_function_state(true).await?;
+    info!("USB video transfer function enabled");
+
+    if let Err(e) = kinect.set_status_led(true).await {
+        tracing::warn!("Could not enable status LED: {}", e);
+    }
+
+    let _ = kinect.stop_color().await;
+    let _ = kinect.stop_depth().await;
+
     kinect.start_color().await?;
     info!("Color stream started");
     kinect.set_ir_interface_enabled(true).await?;
@@ -103,51 +248,72 @@ async fn run_device_session(
     kinect.start_depth().await?;
     info!("Depth stream started");
 
-    let mut color_rx = kinect.start_color_loop()?;
-    let mut frames_completed: u64 = 0;
-    info!("Running — Ctrl-C to stop");
+    kinect.start_color_loop()
+}
 
-    loop {
-        if shutdown.load(std::sync::atomic::Ordering::SeqCst) {
-            break;
-        }
-
-        // Poll with a short timeout so we can check the shutdown flag regularly.
-        match tokio::time::timeout(std::time::Duration::from_millis(100), color_rx.recv()).await
-        {
-            Ok(Some(jpeg)) => {
-                frames_completed += 1;
-                tracing::debug!("Frame {} — {} bytes", frames_completed, jpeg.len());
-
-                if frames_completed == 1 {
-                    if let Err(e) = std::fs::write("/tmp/kinect2_first_frame.jpeg", &jpeg) {
-                        tracing::error!("Failed to save test frame: {}", e);
-                    } else {
-                        tracing::info!("Saved test frame to /tmp/kinect2_first_frame.jpeg");
-                    }
-                }
-
-                // Non-blocking: drop if PW is behind.
-                let _ = color_source.frame_tx.try_send(jpeg);
-            }
-            Ok(None) => {
-                // Channel closed — camera disconnected.
-                anyhow::bail!("Color frame channel closed (device disconnected)");
-            }
-            Err(_timeout) => {
-                // No packet in 100 ms — loop to check shutdown flag.
-            }
-        }
+async fn stop_streaming(
+    kinect: &mut usb::KinectDevice,
+    color_loop: &mut Option<usb::ColorLoop>,
+) {
+    if let Some(mut loop_handle) = color_loop.take() {
+        loop_handle.stop();
     }
-
-    info!("Session complete: {} JPEG frames.", frames_completed);
 
     let _ = kinect.stop_color().await;
     let _ = kinect.stop_depth().await;
     let _ = kinect.set_status_led(false).await;
     let _ = kinect.set_ir_interface_enabled(false).await;
     let _ = kinect.set_video_transfer_function_state(false).await;
-    info!("Streams stopped");
+}
 
-    Ok(())
+#[cfg(test)]
+mod tests {
+    use super::{SessionAction, SessionState, next_state};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn idle_debounce_waits_full_timeout() {
+        let now = Instant::now();
+        let (state, action) =
+            next_state(SessionState::Active, false, now, Duration::from_secs(10));
+        assert!(matches!(state, SessionState::IdlePending { .. }));
+        assert_eq!(action, SessionAction::EnterIdlePending);
+
+        let (state, action) = next_state(
+            state,
+            false,
+            now + Duration::from_secs(9),
+            Duration::from_secs(10),
+        );
+        assert!(matches!(state, SessionState::IdlePending { .. }));
+        assert_eq!(action, SessionAction::None);
+
+        let (state, action) = next_state(
+            state,
+            false,
+            now + Duration::from_secs(10),
+            Duration::from_secs(10),
+        );
+        assert!(matches!(state, SessionState::Standby));
+        assert_eq!(action, SessionAction::EnterStandby);
+    }
+
+    #[test]
+    fn wake_and_cancel_idle_transitions() {
+        let now = Instant::now();
+
+        let (state, action) =
+            next_state(SessionState::Standby, true, now, Duration::from_secs(10));
+        assert!(matches!(state, SessionState::Active));
+        assert_eq!(action, SessionAction::Wake);
+
+        let (state, action) = next_state(
+            SessionState::IdlePending { since: now },
+            true,
+            now + Duration::from_secs(1),
+            Duration::from_secs(10),
+        );
+        assert!(matches!(state, SessionState::Active));
+        assert_eq!(action, SessionAction::CancelIdle);
+    }
 }

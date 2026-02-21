@@ -1,12 +1,14 @@
-/// PipeWire video source for the Kinect V2 color stream.
-///
-/// Runs the PipeWire main loop in a dedicated OS thread to avoid blocking the
-/// tokio runtime. JPEG frames are delivered from the tokio side via a bounded
-/// `std::sync::mpsc::sync_channel` and consumed inside the PW `process`
-/// callback.
-///
-/// Only the Color (JPEG) stream is implemented here. Depth requires isochronous
-/// USB which is pending `nusb` stable support.
+//! PipeWire video source for the Kinect V2 color stream.
+//!
+//! Runs the PipeWire main loop in a dedicated OS thread to avoid blocking the
+//! tokio runtime. JPEG frames are delivered from the tokio side via a bounded
+//! `std::sync::mpsc::sync_channel` and consumed inside the PW `process`
+//! callback.
+//!
+//! Only the Color (JPEG) stream is implemented here. Depth requires isochronous
+//! USB which is pending `nusb` stable support.
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
 use pipewire as pw;
@@ -27,6 +29,8 @@ pub struct ColorSource {
     pub frame_tx: mpsc::SyncSender<Vec<u8>>,
     /// PipeWire thread handle — kept alive for the lifetime of the source.
     _thread: std::thread::JoinHandle<()>,
+    /// Whether any PipeWire client is actively streaming.
+    active_clients: Arc<AtomicBool>,
 }
 
 impl ColorSource {
@@ -38,11 +42,13 @@ impl ColorSource {
     pub fn start(node_name: &str) -> anyhow::Result<Self> {
         let (frame_tx, frame_rx) = mpsc::sync_channel::<Vec<u8>>(FRAME_QUEUE_DEPTH);
         let name = node_name.to_owned();
+        let active_clients = Arc::new(AtomicBool::new(false));
+        let active_clients_thread = Arc::clone(&active_clients);
 
         let thread = std::thread::Builder::new()
             .name("pw-color".to_owned())
             .spawn(move || {
-                if let Err(e) = run_pw_thread(&name, frame_rx) {
+                if let Err(e) = run_pw_thread(&name, frame_rx, active_clients_thread) {
                     tracing::error!("PipeWire color thread exited with error: {}", e);
                 }
             })
@@ -51,7 +57,12 @@ impl ColorSource {
         Ok(Self {
             frame_tx,
             _thread: thread,
+            active_clients,
         })
+    }
+
+    pub fn has_active_clients(&self) -> bool {
+        self.active_clients.load(Ordering::SeqCst)
     }
 }
 
@@ -68,7 +79,11 @@ struct UserData {
     last_frame: Vec<u8>,
 }
 
-fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::Result<()> {
+fn run_pw_thread(
+    node_name: &str,
+    frame_rx: mpsc::Receiver<Vec<u8>>,
+    active_clients: Arc<AtomicBool>,
+) -> anyhow::Result<()> {
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None)
         .map_err(|e| anyhow::anyhow!("PW mainloop: {}", e))?;
@@ -116,6 +131,7 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
     let _listener = stream_rc
         .add_local_listener_with_user_data(data)
         .state_changed({
+            let active_clients = Arc::clone(&active_clients);
             move |stream, _, old, new| {
                 tracing::info!(
                     "PW stream state: {:?} → {:?} (node_id={})",
@@ -123,6 +139,14 @@ fn run_pw_thread(node_name: &str, frame_rx: mpsc::Receiver<Vec<u8>>) -> anyhow::
                     new,
                     stream.node_id()
                 );
+
+                let now_active = new == pw::stream::StreamState::Streaming;
+                let was_active = active_clients.swap(now_active, Ordering::SeqCst);
+                if now_active && !was_active {
+                    tracing::info!("PipeWire client activity: active");
+                } else if !now_active && was_active {
+                    tracing::info!("PipeWire client activity: inactive");
+                }
             }
         })
         .param_changed(|_stream, user_data, id, param| {

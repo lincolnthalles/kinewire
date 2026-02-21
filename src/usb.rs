@@ -3,7 +3,10 @@ use crate::protocol::*;
 use anyhow::{Context, Result};
 use nusb::DeviceInfo;
 use nusb::transfer::{Buffer, Bulk, ControlOut, ControlType, In, Out, Recipient};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
 const KINECT_VID: u16 = 0x045e;
 const KINECT_PID_1: u16 = 0x02d8;
@@ -17,6 +20,23 @@ const COLOR_QUEUE_DEPTH: usize = 16;
 
 // Bounded frame queue depth — backpressure point before dropping frames.
 pub const FRAME_QUEUE_DEPTH: usize = 4;
+
+pub struct ColorLoop {
+    rx: mpsc::Receiver<Vec<u8>>,
+    stop: Arc<AtomicBool>,
+    task: JoinHandle<()>,
+}
+
+impl ColorLoop {
+    pub async fn recv(&mut self) -> Option<Vec<u8>> {
+        self.rx.recv().await
+    }
+
+    pub fn stop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.task.abort();
+    }
+}
 
 pub async fn find_kinect() -> Result<DeviceInfo> {
     let devices = nusb::list_devices()
@@ -429,11 +449,13 @@ impl KinectDevice {
     /// Returns a bounded receiver of complete JPEG frames. Parsing is done in
     /// this task so backpressure only ever drops whole frames, never partial USB
     /// packets.
-    pub fn start_color_loop(&self) -> Result<mpsc::Receiver<Vec<u8>>> {
+    pub fn start_color_loop(&self) -> Result<ColorLoop> {
         let (tx, rx) = mpsc::channel::<Vec<u8>>(FRAME_QUEUE_DEPTH);
         let intf = self.intf_color.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_task = Arc::clone(&stop);
 
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             tracing::info!("Color loop started (ep 0x83)");
             let ep_result = intf.endpoint::<Bulk, In>(0x83);
             let mut ep = match ep_result {
@@ -452,6 +474,11 @@ impl KinectDevice {
             let mut parser = ColorParser::new();
 
             loop {
+                if stop_task.load(Ordering::SeqCst) {
+                    tracing::info!("Color loop stopping on request");
+                    break;
+                }
+
                 let comp = ep.next_complete().await;
                 if let Err(e) = &comp.status {
                     tracing::warn!("Color bulk read error: {}", e);
@@ -473,7 +500,7 @@ impl KinectDevice {
             }
         });
 
-        Ok(rx)
+        Ok(ColorLoop { rx, stop, task })
     }
 
     /// Read factory calibration parameters from the device (color, depth).
