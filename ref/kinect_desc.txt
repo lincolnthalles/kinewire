@@ -13,7 +13,7 @@ Device Descriptor:
   bcdDevice            1.00
   iManufacturer           1 Microsoft
   iProduct                2 Xbox NUI Sensor
-  iSerial                 4 029554351347
+  iSerial                 4 000000000000
   bNumConfigurations      1
   Configuration Descriptor:
     bLength                 9

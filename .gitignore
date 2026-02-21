@@ -12,7 +12,21 @@ build/*
 !.agent/*
 !.opencode/*
 !openspec/*
+legacy_dkms
+libfreenect2
 target
 
-ref_libfreenect2
 perf.data*
+
+### JetBrains ###
+.idea/*
+!.idea/codeStyles
+!.idea/runConfigurations
+
+### Visual Studio Code ###
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+### Zed
+.zed
