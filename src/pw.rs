@@ -165,166 +165,7 @@ fn run_pw_thread(
             user_data.bpp = user_data_bpp;
         })
         .process(|stream, user_data| {
-            // Called by PW each time a consumer wants a new buffer.
-            let Some(mut buf) = stream.dequeue_buffer() else {
-                tracing::trace!("PW: no free buffers");
-                return;
-            };
-
-            let datas = buf.datas_mut();
-            if datas.is_empty() {
-                return;
-            }
-
-            let dest = &mut datas[0];
-
-            let mut frame = match user_data.frame_rx.try_recv() {
-                Ok(f) => f,
-                Err(_) => {
-                    // No new frame yet — deliver an empty chunk so PW can
-                    // keep the graph running without underrunning.
-                    let chunk = dest.chunk_mut();
-                    *chunk.offset_mut() = 0;
-                    *chunk.stride_mut() = 0;
-                    *chunk.size_mut() = 0;
-                    tracing::trace!("PW: no frame ready");
-                    return;
-                }
-            };
-
-            // Drain any backed-up frames in the queue to ensure we only decode the freshest one.
-            // If decoding takes slightly longer than the frame interval, the queue can build up.
-            // Processing stale frames causes high latency, and dropping the newest ones at the USB layer causes jitter.
-            while let Ok(f) = user_data.frame_rx.try_recv() {
-                frame = f;
-            }
-            let stride = 1920 * user_data.bpp;
-            let copy_len = stride * 1080;
-
-            // The Kinect USB stream sometimes pads the final bulk packet with garbage
-            // after the actual JPEG End Of Image (EOI) marker `FF D9`.
-            // `zune-jpeg` is strict and will fail if it encounters this trailing garbage.
-            // We search backwards for the EOI marker and slice off the padding.
-            let mut valid_len = frame.len();
-            for i in (1..frame.len()).rev() {
-                if frame[i - 1] == 0xFF && frame[i] == 0xD9 {
-                    valid_len = i + 1;
-                    break;
-                }
-            }
-            let clean_frame = &frame[..valid_len];
-
-            if let Some(slice) = dest.data() {
-                if slice.len() < copy_len {
-                    tracing::error!(
-                        "PW buffer too small! (mapped {}, need {})",
-                        slice.len(),
-                        copy_len
-                    );
-                    let chunk = dest.chunk_mut();
-                    *chunk.size_mut() = 0;
-                    return;
-                }
-                let mut decoder = JpegDecoder::new_with_options(
-                    std::io::Cursor::new(clean_frame),
-                    user_data.decode_options,
-                );
-
-                if let Err(e) = decoder.decode_headers() {
-                    tracing::error!("JPEG header decode error: {:?}", e);
-                    let chunk = dest.chunk_mut();
-                    *chunk.size_mut() = 0;
-                    return;
-                }
-
-                let out_size = decoder.output_buffer_size().unwrap_or(0);
-                if out_size > slice.len() {
-                    tracing::error!(
-                        "JPEG output size {} exceeds PW buffer {}",
-                        out_size,
-                        slice.len()
-                    );
-                    let chunk = dest.chunk_mut();
-                    *chunk.size_mut() = 0;
-                    return;
-                }
-
-                let out_colorspace = decoder.output_colorspace().unwrap_or(ColorSpace::Unknown);
-
-                if out_colorspace == ColorSpace::BGRA {
-                    let res = decoder.decode_into(&mut slice[..out_size]);
-                    if let Err(e) = res {
-                        tracing::warn!("JPEG partial decode (stream continues): {:?}", e);
-                        // Copy the previous good frame to fill in any macroblocks that failed to decode.
-                        slice[..out_size].copy_from_slice(&user_data.last_frame[..out_size]);
-                    } else {
-                        // Save the good frame for future error recovery.
-                        user_data.last_frame[..out_size].copy_from_slice(&slice[..out_size]);
-                    }
-                } else {
-                    tracing::trace!(
-                        "decoder returned colorspace {:?}, converting to BGRA",
-                        out_colorspace
-                    );
-                    let mut decoded_data = vec![0u8; out_size];
-                    let decode_res = decoder.decode_into(&mut decoded_data);
-                    if let Err(e) = &decode_res {
-                        tracing::warn!(
-                            "JPEG fallback partial decode (stream continues): {:?}",
-                            e
-                        );
-                    }
-
-                    if out_colorspace == ColorSpace::RGB
-                        && decoded_data.len() == 1920 * 1080 * 3
-                    {
-                        for (i, pixel) in decoded_data.chunks_exact(3).enumerate() {
-                            let out_idx = i * 4;
-                            slice[out_idx] = pixel[2]; // B
-                            slice[out_idx + 1] = pixel[1]; // G
-                            slice[out_idx + 2] = pixel[0]; // R
-                            slice[out_idx + 3] = 255; // A
-                        }
-                    } else if out_colorspace == ColorSpace::RGBA
-                        && decoded_data.len() == 1920 * 1080 * 4
-                    {
-                        for (i, pixel) in decoded_data.chunks_exact(4).enumerate() {
-                            let out_idx = i * 4;
-                            slice[out_idx] = pixel[2]; // B
-                            slice[out_idx + 1] = pixel[1]; // G
-                            slice[out_idx + 2] = pixel[0]; // R
-                            slice[out_idx + 3] = pixel[3]; // A
-                        }
-                    } else {
-                        tracing::error!(
-                            "Unsupported output colorspace or dimension mismatch: {:?}",
-                            out_colorspace
-                        );
-                        let chunk = dest.chunk_mut();
-                        *chunk.size_mut() = 0;
-                        return;
-                    }
-
-                    // For the fallback path we also apply the last_frame recovery
-                    if decode_res.is_err() {
-                        slice[..out_size].copy_from_slice(&user_data.last_frame[..out_size]);
-                    } else {
-                        user_data.last_frame[..out_size].copy_from_slice(&slice[..out_size]);
-                    }
-                }
-            } else {
-                tracing::error!("PW buffer not mapped to memory! (slice is None)");
-                let chunk = dest.chunk_mut();
-                *chunk.size_mut() = 0;
-                return;
-            }
-
-            let chunk = dest.chunk_mut();
-            *chunk.offset_mut() = 0;
-            *chunk.stride_mut() = stride as i32;
-            *chunk.size_mut() = copy_len as u32;
-
-            tracing::trace!("PW: delivered frame ({} bytes)", copy_len);
+            process_video_frame(stream, user_data);
         })
         .register()
         .map_err(|e| anyhow::anyhow!("PW register: {}", e))?;
@@ -357,6 +198,158 @@ fn run_pw_thread(
     tracing::info!("PipeWire color stream '{}' running", node_name);
     mainloop.run();
     Ok(())
+}
+
+fn process_video_frame(stream: &pw::stream::Stream, user_data: &mut UserData) {
+    let Some(mut buf) = stream.dequeue_buffer() else {
+        tracing::trace!("PW: no free buffers");
+        return;
+    };
+
+    let datas = buf.datas_mut();
+    if datas.is_empty() {
+        return;
+    }
+
+    let dest = &mut datas[0];
+
+    let mut frame = match user_data.frame_rx.try_recv() {
+        Ok(f) => f,
+        Err(_) => {
+            let chunk = dest.chunk_mut();
+            *chunk.offset_mut() = 0;
+            *chunk.stride_mut() = 0;
+            *chunk.size_mut() = 0;
+            tracing::trace!("PW: no frame ready");
+            return;
+        }
+    };
+
+    while let Ok(f) = user_data.frame_rx.try_recv() {
+        frame = f;
+    }
+
+    let stride = 1920 * user_data.bpp;
+    let copy_len = stride * 1080;
+
+    let mut valid_len = frame.len();
+    for i in (1..frame.len()).rev() {
+        if frame[i - 1] == 0xFF && frame[i] == 0xD9 {
+            valid_len = i + 1;
+            break;
+        }
+    }
+    let clean_frame = &frame[..valid_len];
+
+    if let Some(slice) = dest.data() {
+        if slice.len() < copy_len {
+            tracing::error!(
+                "PW buffer too small! (mapped {}, need {})",
+                slice.len(),
+                copy_len
+            );
+            let chunk = dest.chunk_mut();
+            *chunk.size_mut() = 0;
+            return;
+        }
+
+        if !decode_and_copy_frame(clean_frame, slice, user_data) {
+            let chunk = dest.chunk_mut();
+            *chunk.size_mut() = 0;
+            return;
+        }
+    } else {
+        tracing::error!("PW buffer not mapped to memory! (slice is None)");
+        let chunk = dest.chunk_mut();
+        *chunk.size_mut() = 0;
+        return;
+    }
+
+    let chunk = dest.chunk_mut();
+    *chunk.offset_mut() = 0;
+    *chunk.stride_mut() = stride as i32;
+    *chunk.size_mut() = copy_len as u32;
+
+    tracing::trace!("PW: delivered frame ({} bytes)", copy_len);
+}
+
+fn decode_and_copy_frame(
+    clean_frame: &[u8],
+    slice: &mut [u8],
+    user_data: &mut UserData,
+) -> bool {
+    let mut decoder = JpegDecoder::new_with_options(
+        std::io::Cursor::new(clean_frame),
+        user_data.decode_options,
+    );
+
+    if let Err(e) = decoder.decode_headers() {
+        tracing::error!("JPEG header decode error: {:?}", e);
+        return false;
+    }
+
+    let out_size = decoder.output_buffer_size().unwrap_or(0);
+    if out_size > slice.len() {
+        tracing::error!(
+            "JPEG output size {} exceeds PW buffer {}",
+            out_size,
+            slice.len()
+        );
+        return false;
+    }
+
+    let out_colorspace = decoder.output_colorspace().unwrap_or(ColorSpace::Unknown);
+
+    if out_colorspace == ColorSpace::BGRA {
+        let res = decoder.decode_into(&mut slice[..out_size]);
+        if let Err(e) = res {
+            tracing::warn!("JPEG partial decode (stream continues): {:?}", e);
+            slice[..out_size].copy_from_slice(&user_data.last_frame[..out_size]);
+        } else {
+            user_data.last_frame[..out_size].copy_from_slice(&slice[..out_size]);
+        }
+    } else {
+        tracing::trace!(
+            "decoder returned colorspace {:?}, converting to BGRA",
+            out_colorspace
+        );
+        let mut decoded_data = vec![0u8; out_size];
+        let decode_res = decoder.decode_into(&mut decoded_data);
+        if let Err(e) = &decode_res {
+            tracing::warn!("JPEG fallback partial decode (stream continues): {:?}", e);
+        }
+
+        if out_colorspace == ColorSpace::RGB && decoded_data.len() == 1920 * 1080 * 3 {
+            for (i, pixel) in decoded_data.chunks_exact(3).enumerate() {
+                let out_idx = i * 4;
+                slice[out_idx] = pixel[2]; // B
+                slice[out_idx + 1] = pixel[1]; // G
+                slice[out_idx + 2] = pixel[0]; // R
+                slice[out_idx + 3] = 255; // A
+            }
+        } else if out_colorspace == ColorSpace::RGBA && decoded_data.len() == 1920 * 1080 * 4 {
+            for (i, pixel) in decoded_data.chunks_exact(4).enumerate() {
+                let out_idx = i * 4;
+                slice[out_idx] = pixel[2]; // B
+                slice[out_idx + 1] = pixel[1]; // G
+                slice[out_idx + 2] = pixel[0]; // R
+                slice[out_idx + 3] = pixel[3]; // A
+            }
+        } else {
+            tracing::error!(
+                "Unsupported output colorspace or dimension mismatch: {:?}",
+                out_colorspace
+            );
+            return false;
+        }
+
+        if decode_res.is_err() {
+            slice[..out_size].copy_from_slice(&user_data.last_frame[..out_size]);
+        } else {
+            user_data.last_frame[..out_size].copy_from_slice(&slice[..out_size]);
+        }
+    }
+    true
 }
 
 fn build_format_pod(format: pw::spa::param::video::VideoFormat) -> anyhow::Result<Vec<u8>> {

@@ -166,77 +166,21 @@ async fn run_device_session(
         if let Some(color_rx) = color_loop.as_mut() {
             tokio::select! {
                 _ = control_tick.tick() => {
-                    let now = Instant::now();
-                    let clients_active = color_source.has_active_clients();
-                    let (next, next_action) = next_state(
-                        state,
-                        clients_active,
-                        now,
-                        Duration::from_secs(IDLE_STANDBY_SECS),
-                    );
-                    state = next;
-                    action = next_action;
+                    action = handle_tick(&mut state, color_source);
                 }
                 maybe_jpeg = color_rx.recv() => {
                     match maybe_jpeg {
-                        Some(jpeg) => {
-                            frames_completed += 1;
-                            tracing::debug!("Frame {} - {} bytes", frames_completed, jpeg.len());
-
-                            if frames_completed == 1 {
-                                if let Err(e) = std::fs::write("/tmp/kinect2_first_frame.jpeg", &jpeg) {
-                                    tracing::error!("Failed to save test frame: {}", e);
-                                } else {
-                                    tracing::info!("Saved test frame to /tmp/kinect2_first_frame.jpeg");
-                                }
-                            }
-
-                            // Non-blocking: drop if PW is behind.
-                            let _ = color_source.frame_tx.try_send(jpeg);
-                        }
-                        None => {
-                            anyhow::bail!("Color frame channel closed (device disconnected)");
-                        }
+                        Some(jpeg) => process_color_frame(jpeg, &mut frames_completed, color_source),
+                        None => anyhow::bail!("Color frame channel closed (device disconnected)"),
                     }
                 }
             }
         } else {
             control_tick.tick().await;
-            let now = Instant::now();
-            let clients_active = color_source.has_active_clients();
-            let (next, next_action) = next_state(
-                state,
-                clients_active,
-                now,
-                Duration::from_secs(IDLE_STANDBY_SECS),
-            );
-            state = next;
-            action = next_action;
+            action = handle_tick(&mut state, color_source);
         }
 
-        match action {
-            SessionAction::None => {}
-            SessionAction::EnterIdlePending => {
-                info!(
-                    "No active clients detected: starting {}s standby timer",
-                    IDLE_STANDBY_SECS
-                );
-            }
-            SessionAction::CancelIdle => {
-                info!("Client activity resumed before idle timeout: staying active");
-            }
-            SessionAction::EnterStandby => {
-                info!(
-                    "No active clients for {}s: entering standby and stopping Kinect streams",
-                    IDLE_STANDBY_SECS
-                );
-                stop_streaming(&mut kinect, &mut color_loop).await;
-            }
-            SessionAction::Wake => {
-                info!("Client activity detected: waking Kinect streams");
-                color_loop = Some(start_streaming(&mut kinect).await?);
-            }
-        }
+        execute_session_action(action, &mut kinect, &mut color_loop).await?;
     }
 
     info!("Session complete: {} JPEG frames.", frames_completed);
@@ -244,6 +188,70 @@ async fn run_device_session(
     stop_streaming(&mut kinect, &mut color_loop).await;
     info!("Streams stopped");
 
+    Ok(())
+}
+
+fn handle_tick(state: &mut SessionState, color_source: &pw::ColorSource) -> SessionAction {
+    let now = Instant::now();
+    let clients_active = color_source.has_active_clients();
+    let (next, next_action) = next_state(
+        *state,
+        clients_active,
+        now,
+        Duration::from_secs(IDLE_STANDBY_SECS),
+    );
+    *state = next;
+    next_action
+}
+
+fn process_color_frame(
+    jpeg: Vec<u8>,
+    frames_completed: &mut u64,
+    color_source: &pw::ColorSource,
+) {
+    *frames_completed += 1;
+    tracing::debug!("Frame {} - {} bytes", frames_completed, jpeg.len());
+
+    if *frames_completed == 1 {
+        if let Err(e) = std::fs::write("/tmp/kinect2_first_frame.jpeg", &jpeg) {
+            tracing::error!("Failed to save test frame: {}", e);
+        } else {
+            tracing::info!("Saved test frame to /tmp/kinect2_first_frame.jpeg");
+        }
+    }
+
+    // Non-blocking: drop if PW is behind.
+    let _ = color_source.frame_tx.try_send(jpeg);
+}
+
+async fn execute_session_action(
+    action: SessionAction,
+    kinect: &mut usb::KinectDevice,
+    color_loop: &mut Option<usb::ColorLoop>,
+) -> Result<()> {
+    match action {
+        SessionAction::None => {}
+        SessionAction::EnterIdlePending => {
+            info!(
+                "No active clients detected: starting {}s standby timer",
+                IDLE_STANDBY_SECS
+            );
+        }
+        SessionAction::CancelIdle => {
+            info!("Client activity resumed before idle timeout: staying active");
+        }
+        SessionAction::EnterStandby => {
+            info!(
+                "No active clients for {}s: entering standby and stopping Kinect streams",
+                IDLE_STANDBY_SECS
+            );
+            stop_streaming(kinect, color_loop).await;
+        }
+        SessionAction::Wake => {
+            info!("Client activity detected: waking Kinect streams");
+            *color_loop = Some(start_streaming(kinect).await?);
+        }
+    }
     Ok(())
 }
 
@@ -284,53 +292,4 @@ async fn stop_streaming(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{SessionAction, SessionState, next_state};
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn idle_debounce_waits_full_timeout() {
-        let now = Instant::now();
-        let (state, action) =
-            next_state(SessionState::Active, false, now, Duration::from_secs(10));
-        assert!(matches!(state, SessionState::IdlePending { .. }));
-        assert_eq!(action, SessionAction::EnterIdlePending);
-
-        let (state, action) = next_state(
-            state,
-            false,
-            now + Duration::from_secs(9),
-            Duration::from_secs(10),
-        );
-        assert!(matches!(state, SessionState::IdlePending { .. }));
-        assert_eq!(action, SessionAction::None);
-
-        let (state, action) = next_state(
-            state,
-            false,
-            now + Duration::from_secs(10),
-            Duration::from_secs(10),
-        );
-        assert!(matches!(state, SessionState::Standby));
-        assert_eq!(action, SessionAction::EnterStandby);
-    }
-
-    #[test]
-    fn wake_and_cancel_idle_transitions() {
-        let now = Instant::now();
-
-        let (state, action) =
-            next_state(SessionState::Standby, true, now, Duration::from_secs(10));
-        assert!(matches!(state, SessionState::Active));
-        assert_eq!(action, SessionAction::Wake);
-
-        let (state, action) = next_state(
-            SessionState::IdlePending { since: now },
-            true,
-            now + Duration::from_secs(1),
-            Duration::from_secs(10),
-        );
-        assert!(matches!(state, SessionState::Active));
-        assert_eq!(action, SessionAction::CancelIdle);
-    }
-}
+mod main_tests;
