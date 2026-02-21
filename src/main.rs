@@ -12,6 +12,7 @@ pub mod usb;
 /// How long to wait before retrying after a disconnect (seconds).
 const RECONNECT_DELAY_SECS: u64 = 3;
 const IDLE_STANDBY_SECS: u64 = 10;
+const CONTROL_TICK_MS: u64 = 100;
 
 #[derive(Debug, Clone, Copy)]
 enum SessionState {
@@ -152,21 +153,66 @@ async fn run_device_session(
     }
 
     info!("Running - Ctrl-C to stop");
+    let mut control_tick = tokio::time::interval(Duration::from_millis(CONTROL_TICK_MS));
+    control_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     loop {
         if shutdown.load(std::sync::atomic::Ordering::SeqCst) {
             break;
         }
 
-        let now = Instant::now();
-        let clients_active = color_source.has_active_clients();
-        let (next, action) = next_state(
-            state,
-            clients_active,
-            now,
-            Duration::from_secs(IDLE_STANDBY_SECS),
-        );
-        state = next;
+        let mut action = SessionAction::None;
+
+        if let Some(color_rx) = color_loop.as_mut() {
+            tokio::select! {
+                _ = control_tick.tick() => {
+                    let now = Instant::now();
+                    let clients_active = color_source.has_active_clients();
+                    let (next, next_action) = next_state(
+                        state,
+                        clients_active,
+                        now,
+                        Duration::from_secs(IDLE_STANDBY_SECS),
+                    );
+                    state = next;
+                    action = next_action;
+                }
+                maybe_jpeg = color_rx.recv() => {
+                    match maybe_jpeg {
+                        Some(jpeg) => {
+                            frames_completed += 1;
+                            tracing::debug!("Frame {} - {} bytes", frames_completed, jpeg.len());
+
+                            if frames_completed == 1 {
+                                if let Err(e) = std::fs::write("/tmp/kinect2_first_frame.jpeg", &jpeg) {
+                                    tracing::error!("Failed to save test frame: {}", e);
+                                } else {
+                                    tracing::info!("Saved test frame to /tmp/kinect2_first_frame.jpeg");
+                                }
+                            }
+
+                            // Non-blocking: drop if PW is behind.
+                            let _ = color_source.frame_tx.try_send(jpeg);
+                        }
+                        None => {
+                            anyhow::bail!("Color frame channel closed (device disconnected)");
+                        }
+                    }
+                }
+            }
+        } else {
+            control_tick.tick().await;
+            let now = Instant::now();
+            let clients_active = color_source.has_active_clients();
+            let (next, next_action) = next_state(
+                state,
+                clients_active,
+                now,
+                Duration::from_secs(IDLE_STANDBY_SECS),
+            );
+            state = next;
+            action = next_action;
+        }
 
         match action {
             SessionAction::None => {}
@@ -190,35 +236,6 @@ async fn run_device_session(
                 info!("Client activity detected: waking Kinect streams");
                 color_loop = Some(start_streaming(&mut kinect).await?);
             }
-        }
-
-        // Poll with a short timeout so we can check the shutdown flag regularly.
-        if let Some(color_rx) = color_loop.as_mut() {
-            match tokio::time::timeout(Duration::from_millis(100), color_rx.recv()).await {
-                Ok(Some(jpeg)) => {
-                    frames_completed += 1;
-                    tracing::debug!("Frame {} - {} bytes", frames_completed, jpeg.len());
-
-                    if frames_completed == 1 {
-                        if let Err(e) = std::fs::write("/tmp/kinect2_first_frame.jpeg", &jpeg) {
-                            tracing::error!("Failed to save test frame: {}", e);
-                        } else {
-                            tracing::info!("Saved test frame to /tmp/kinect2_first_frame.jpeg");
-                        }
-                    }
-
-                    // Non-blocking: drop if PW is behind.
-                    let _ = color_source.frame_tx.try_send(jpeg);
-                }
-                Ok(None) => {
-                    anyhow::bail!("Color frame channel closed (device disconnected)");
-                }
-                Err(_timeout) => {
-                    // No packet in 100 ms - loop to check shutdown and state.
-                }
-            }
-        } else {
-            tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
 
