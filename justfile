@@ -48,3 +48,17 @@ fmt:
 lint:
     cargo fmt --all --check
     cargo clippy --all-features --all-targets --workspace --locked
+
+
+# Clean project artifacts
+clean:
+    #!/usr/bin/env bash
+    set +e
+    cargo cache -a || true
+    dirs=(
+        "./target"
+    )
+    for item in "${dirs[@]}"; do
+        test -d "$item" && rm -rf "$item"
+    done
+    exit 0

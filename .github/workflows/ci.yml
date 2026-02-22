@@ -21,6 +21,8 @@ env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   GLIBC_VERSION: NOT_SET
   RUST_BACKTRACE: full
+  CARGO_INCREMENTAL: 1
+  RUSTFLAGS: -Copt-level=1 -Cstrip=symbols -Ccodegen-units=256
 
 jobs:
   fmt:
@@ -65,7 +67,7 @@ jobs:
       contents: read
       security-events: write
 
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
