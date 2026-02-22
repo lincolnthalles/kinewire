@@ -128,4 +128,4 @@ jobs:
         run: cargo clippy --all-features --all-targets --workspace --locked
 
       - name: Run all Rust tests
-        run: cargo test --workspace --lib -- --nocapture
+        run: cargo test --workspace
