@@ -1,20 +1,23 @@
-# Default recipe
+[private]
 default:
     @just --list
 
-# Build the kinewire daemon in release mode
+# Build the Kinewire daemon in release mode
 build:
     cargo build --release
 
 # Build the Debian package (requires cargo-deb)
+[group('package')]
 deb:
     cargo deb
 
 # Build the RPM package (requires cargo-generate-rpm)
+[group('package')]
 rpm:
     cargo generate-rpm
 
-# Install kinewire to the system (requires sudo)
+# Install Kinewire to the system (requires sudo)
+[group('install from source')]
 install: build
     sudo cp target/release/kinewire /usr/bin/kinewire
     sudo cp packaging/99-kinewire.rules /usr/lib/udev/rules.d/99-kinewire.rules
@@ -30,6 +33,7 @@ install: build
     @echo "======================================================================"
 
 # Uninstall kinewire from the system (requires sudo)
+[group('install from source')]
 uninstall:
     -systemctl --user stop kinewire 2>/dev/null
     -systemctl --user disable kinewire 2>/dev/null
@@ -49,16 +53,93 @@ lint:
     cargo fmt --all --check
     cargo clippy --all-features --all-targets --workspace --locked
 
+# Run tests
+test:
+    cargo test --all-features --workspace --locked
 
-# Clean project artifacts
-clean:
+# Full validation (format check, lint, test, build)
+validate: lint test build
+
+# Clean project artifacts. Use --deep or -d to clean cargo cache as well.
+clean deep='':
     #!/usr/bin/env bash
     set +e
-    cargo cache -a || true
     dirs=(
         "./target"
     )
     for item in "${dirs[@]}"; do
         test -d "$item" && rm -rf "$item"
     done
-    exit 0
+    if [ "{{ deep }}" = "--deep" ] || [ "{{ deep }}" = "-d" ]; then
+        cargo cache -a || true
+    fi
+
+# Publish a new release. Usage: just publish v1.2.3
+[group('project maintainer')]
+publish v:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    VERSION="{{ v }}"
+
+    # Validate version format
+    if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "Error: Version must be in format vMAJOR.MINOR.PATCH (e.g., v1.2.3)"
+        exit 1
+    fi
+
+    # Ensure we're on main branch
+    CURRENT_BRANCH=$(git branch --show-current)
+    if [ "$CURRENT_BRANCH" != "main" ]; then
+        echo "Error: Must be on main branch to publish (currently on: $CURRENT_BRANCH)"
+        exit 1
+    fi
+
+    # Ensure working directory is clean
+    if [ -n "$(git status --porcelain)" ]; then
+        echo "Error: Working directory is not clean. Please commit or stash changes first."
+        exit 1
+    fi
+
+    echo "Publishing release $VERSION…"
+
+    # Pull latest changes
+    git pull origin main
+
+    # Run full validation
+    echo "Running validation…"
+    just validate
+
+    # Create and push the version tag
+    # This will trigger the release workflow
+    echo "Creating tag $VERSION…"
+    git tag -a "$VERSION" -m "Release $VERSION"
+    git push origin "$VERSION"
+
+    echo ""
+    echo "Release $VERSION published!"
+    echo "The release workflow will now:"
+    echo "  - Build the project"
+    echo "  - Create a GitHub release"
+    echo ""
+    echo "Monitor progress at: https://github.com/$(git remote get-url origin | sed 's/.*github.com[:/]//' | sed 's/\.git$//')/actions"
+
+# Delete all GitHub Actions workflow runs for the current repository.
+[group('project maintainer')]
+gh-purge-workflow-runs:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+    run_count=$(gh api "repos/$repo/actions/runs" --paginate --jq '.workflow_runs[].id' | wc -l)
+    echo "Repo: $repo"
+    echo "Workflow runs found: $run_count"
+    gh api "repos/$repo/actions/runs" --paginate --jq '.workflow_runs[].id' | while read -r id; do gh api -X DELETE "repos/$repo/actions/runs/$id" >/dev/null
+    echo "deleted $id"; done && remaining=$(gh api "repos/$repo/actions/runs" --paginate --jq '.workflow_runs[].id' | wc -l)
+    echo "Remaining runs: $remaining"
+    echo "Done!"
+
+# Delete all cached data for the current repository.
+[group('project maintainer')]
+gh-purge-cache:
+    gh cache delete -a

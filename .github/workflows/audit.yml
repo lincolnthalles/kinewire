@@ -10,7 +10,8 @@ on:
     paths:
       - "**/audit.yml"
       - "**/Cargo.{lock,toml}"
-  schedule: [{ cron: "0 0 * * *" }]
+  schedule:
+    cron: "0 0 */15 * *"
   workflow_dispatch:
 
 concurrency:

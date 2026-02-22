@@ -15,7 +15,10 @@ concurrency:
 
 env:
   GLIBC_VERSION: NOT_SET
-  RUNNER_OS: NOT_SET
+  DISTRO_VERSION: NOT_SET
+  APT_PKGS: >-
+    libpipewire-0.3-dev
+    pkg-config
 
 jobs:
   build-and-package:
@@ -28,7 +31,7 @@ jobs:
         run: |
           echo "GLIBC_VERSION=$(ldd --version | head -n 1 | awk '{print $NF}')" >> $GITHUB_ENV
           source /etc/os-release
-          echo "RUNNER_OS=${PRETTY_NAME}" >> $GITHUB_ENV
+          echo "DISTRO_VERSION=${PRETTY_NAME}" >> $GITHUB_ENV
 
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -42,9 +45,7 @@ jobs:
       - name: "Install platform dependencies"
         uses: awalsh128/cache-apt-pkgs-action@acb598e5ddbc6f68a970c5da0688d2f3a9f04d05
         with:
-          packages: >-
-            libpipewire-0.3-dev
-            pkg-config
+          packages: "${{ env.APT_PKGS }}"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -76,7 +77,7 @@ jobs:
         with:
           make_latest: true
           body: |
-            Built on ${{env.RUNNER_OS}} ${{ runner.arch }} (GLIBC ${{env.GLIBC_VERSION}}).
+            Built on ${{env.DISTRO_VERSION}} (${{ runner.arch }}, GLIBC ${{env.GLIBC_VERSION}}).
           files: |
             target/debian/*.deb
             target/generate-rpm/*.rpm

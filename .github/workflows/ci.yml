@@ -1,4 +1,4 @@
-name: Check (Rust)
+name: Code Integration
 on:
   merge_group:
   pull_request:
@@ -23,6 +23,9 @@ env:
   RUST_BACKTRACE: full
   CARGO_INCREMENTAL: 1
   RUSTFLAGS: -Copt-level=1 -Cstrip=symbols -Ccodegen-units=256
+  APT_PKGS: >-
+    libpipewire-0.3-dev
+    pkg-config
 
 jobs:
   fmt:
@@ -61,7 +64,7 @@ jobs:
         run: cargo machete
 
   lint-and-test:
-    name: Rust lint and test
+    name: Lint Rust and run tests
     permissions:
       actions: read
       contents: read
@@ -87,9 +90,7 @@ jobs:
       - name: "Install platform dependencies"
         uses: awalsh128/cache-apt-pkgs-action@acb598e5ddbc6f68a970c5da0688d2f3a9f04d05
         with:
-          packages: >-
-            libpipewire-0.3-dev
-            pkg-config
+          packages: "${{ env.APT_PKGS }}"
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -128,4 +129,4 @@ jobs:
         run: cargo clippy --all-features --all-targets --workspace --locked
 
       - name: Run all Rust tests
-        run: cargo test --workspace
+        run: cargo test --all-features --workspace --locked
