@@ -39,3 +39,12 @@ uninstall:
     sudo udevadm control --reload-rules
     systemctl --user daemon-reload
     @echo "Kinewire has been uninstalled."
+
+# Format code
+fmt:
+    cargo fmt --all
+
+# Lint Rust code with cargo fmt and clippy')]
+lint:
+    cargo fmt --all --check
+    cargo clippy --all-features --all-targets --workspace --locked

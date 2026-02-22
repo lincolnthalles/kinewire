@@ -1,13 +1,13 @@
-/// Parser for the Kinect V2 Depth stream delivered as isochronous packets on
-/// endpoint 0x84.
-///
-/// The depth stream delivers a sequence of isochronous packets. Each packet
-/// is either a full-sized packet (`pkt_size`) or a short footer packet tagged
-/// with `kinect2_depth_footer`. Ten sub-packets (subsequence 0-9) together
-/// form one complete depth frame. Synchronisation is established by waiting
-/// for `subsequence == 9` before accepting sub-packet `0`.
-///
-/// Reference: `legacy_dkms/src/kinect2.c:sd_pkt_scan_depth`
+//! Parser for the Kinect V2 Depth stream delivered as isochronous packets on
+//! endpoint 0x84.
+//!
+//! The depth stream delivers a sequence of isochronous packets. Each packet
+//! is either a full-sized packet (`pkt_size`) or a short footer packet tagged
+//! with `kinect2_depth_footer`. Ten sub-packets (subsequence 0-9) together
+//! form one complete depth frame. Synchronisation is established by waiting
+//! for `subsequence == 9` before accepting sub-packet `0`.
+//!
+//! Reference: `legacy_dkms/src/kinect2.c:sd_pkt_scan_depth`
 const FOOTER_SIZE: usize = 6 * 4 + 32 * 4; // 6 u32s fixed + 32 u32 fields = 152 bytes
 const DEPTH_IMAGE_SIZE: usize = 512 * 424 * 11 / 8; // Y11BPACK
 

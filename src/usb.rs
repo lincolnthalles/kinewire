@@ -1,3 +1,4 @@
+//! USB communication with the Kinect V2 device.
 use crate::parser::color::ColorParser;
 use crate::protocol::*;
 use anyhow::{Context, Result};
@@ -514,13 +515,13 @@ impl KinectDevice {
         let color_size = 1 + 4 * 26; // 1 u8 + 26 f32s
         let depth_size = 4 * 10; // 10 f32s
 
-        tracing::info!("Reading color calibration page (0x04)...");
+        tracing::info!("Reading color calibration page (0x04)…");
         let color_buf = self
             .send_cmd(KCMD_READ_DATA_PAGE, &[0x04], color_size)
             .await
             .context("Failed to read color camera params")?;
 
-        tracing::info!("Reading depth calibration page (0x03)...");
+        tracing::info!("Reading depth calibration page (0x03)…");
         let depth_buf = self
             .send_cmd(KCMD_READ_DATA_PAGE, &[0x03], depth_size)
             .await

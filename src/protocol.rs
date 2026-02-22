@@ -1,3 +1,4 @@
+//! Protocol definitions for Kinect V2 devices.
 pub const REQUEST_MAGIC: u32 = 0x06022009;
 pub const RESPONSE_MAGIC: u32 = 0x0A6FE000;
 

@@ -1,3 +1,4 @@
+//! Calibration data structures and parsing for Kinect v2 factory calibration.
 use serde::Serialize;
 
 /// Color camera intrinsic and depth-to-color mapping parameters (page 0x04).

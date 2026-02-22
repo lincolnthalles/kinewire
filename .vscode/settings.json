@@ -1,12 +1,44 @@
 {
-    "files.associations": {
-        "*.embeddedhtml": "html",
-        "*.sln": "vb",
-        "*.ps1.bat": "powershell",
-        "*.sublime-menu": "json",
-        "*.vmoptions": "properties",
-        "*.wsb": "xml",
-        "videodev2.h": "c",
-        "kernel.h": "c"
+  "files.associations": {
+    "*.embeddedhtml": "html",
+    "*.sln": "vb",
+    "*.ps1.bat": "powershell",
+    "*.sublime-menu": "json",
+    "*.vmoptions": "properties",
+    "*.wsb": "xml",
+    "videodev2.h": "c",
+    "kernel.h": "c"
+  },
+  "search.exclude": {
+    "**/build/**": true,
+    "**/target/**": true
+  },
+  "editor.formatOnSave": true,
+  "evenBetterToml.formatter.allowedBlankLines": 2,
+  "evenBetterToml.formatter.columnWidth": 96,
+  "evenBetterToml.formatter.crlf": false,
+  "evenBetterToml.formatter.indentString": "    ",
+  "evenBetterToml.schema.enabled": true,
+  "evenBetterToml.rules": [
+    {
+      "include": [
+        "**/Cargo.toml"
+      ],
+      "keys": [
+        "dependencies",
+        "*-dependencies"
+      ],
+      "formatting": {
+        "reorder_keys": true
+      }
     }
+  ],
+  "markdownlint.config": {
+    "MD028": false,
+    "MD033": false,
+    "MD041": false
+  },
+  "rust-analyzer.checkOnSave": true,
+  "rust-analyzer.check.allTargets": false,
+  "rust-analyzer.check.command": "clippy",
 }

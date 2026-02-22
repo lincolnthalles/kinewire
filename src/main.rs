@@ -75,7 +75,7 @@ async fn main() -> Result<()> {
         )
         .init();
 
-    info!("Kinect V2 Daemon Starting...");
+    info!("Kinewire Starting…");
 
     // Start the PipeWire color source — which exposes a Video/Source node
     // directly, removing the need for v4l2loopback or FFmpeg transcoding.
@@ -90,7 +90,7 @@ async fn main() -> Result<()> {
     // Spawn a task that sets the flag and sends a signal when Ctrl-C fires.
     tokio::spawn(async move {
         let _ = signal::ctrl_c().await;
-        info!("Ctrl-C received — shutting down after current frame...");
+        info!("Ctrl-C received — shutting down after current frame…");
         shutdown_ctrl_c.store(true, std::sync::atomic::Ordering::SeqCst);
     });
 
@@ -106,7 +106,7 @@ async fn main() -> Result<()> {
             }
             Err(e) => {
                 tracing::warn!(
-                    "Device session ended: {}. Retrying in {}s...",
+                    "Device session ended: {}. Retrying in {}s…",
                     e,
                     RECONNECT_DELAY_SECS
                 );

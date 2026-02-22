@@ -14,7 +14,7 @@ To overcome this, use OBS Studio to source the Kinect V2 video and share it with
 
 - Kinect v2
 - Debian or RHEL-based Linux desktop with PipeWire
-- A x86-64-v3 CPU: Intel Haswell (4th gen) / AMD Excavator (2015+) and newer.
+- A x86-64-v3 CPU: Intel Haswell (4th gen) / AMD Excavator (2015+) and newer
 
 ## Installation
 
