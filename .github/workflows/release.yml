@@ -2,28 +2,58 @@ name: Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    tags-ignore:
+      - "v*.*.*-*"
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+env:
+  GLIBC_VERSION: NOT_SET
+  RUNNER_OS: NOT_SET
+
 jobs:
   build-and-package:
     name: Build and Package
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
 
     steps:
+      - name: "Set env vars"
+        shell: bash
+        run: |
+          echo "GLIBC_VERSION=$(ldd --version | head -n 1 | awk '{print $NF}')" >> $GITHUB_ENV
+          source /etc/os-release
+          echo "RUNNER_OS=${PRETTY_NAME}" >> $GITHUB_ENV
+
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Install dependencies
+      - name: "Disable initramfs and man-db update"
+        continue-on-error: true
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libpipewire-0.3-dev pkg-config
+          sudo mkdir -p /etc/initramfs-tools/
+          echo -e 'update_initramfs=no\nbackup_initramfs=no' | sudo tee /etc/initramfs-tools/update-initramfs.conf
+          sudo rm -f /var/lib/man-db/auto-update
+      - name: "Install platform dependencies"
+        uses: awalsh128/cache-apt-pkgs-action@acb598e5ddbc6f68a970c5da0688d2f3a9f04d05
+        with:
+          packages: >-
+            libpipewire-0.3-dev
+            pkg-config
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Cargo cache
+        uses: swatinem/rust-cache@v2
+        with:
+          prefix-key: cargo
+          key: ${{ env.GLIBC_VERSION }}
 
       - name: Install cargo-deb and cargo-generate-rpm
         uses: taiki-e/install-action@v2
@@ -44,6 +74,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          make_latest: true
+          body: |
+            Built on ${{env.RUNNER_OS}} ${{ runner.arch }} (GLIBC ${{env.GLIBC_VERSION}}).
           files: |
             target/debian/*.deb
             target/generate-rpm/*.rpm

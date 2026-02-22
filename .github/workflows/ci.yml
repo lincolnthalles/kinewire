@@ -1,0 +1,129 @@
+name: Check (Rust)
+on:
+  merge_group:
+  pull_request:
+    paths:
+      - "**/*.rs"
+      - "**/Cargo.{lock,toml}"
+      - "**/ci.yml"
+  push:
+    paths:
+      - "**/*.rs"
+      - "**/Cargo.{lock,toml}"
+      - "**/ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  GLIBC_VERSION: NOT_SET
+  RUST_BACKTRACE: full
+
+jobs:
+  fmt:
+    name: Check Rust code formatting
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Run rustfmt
+        run: cargo fmt --all -- --check
+
+  machete:
+    name: Check for unused dependencies
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-machete
+        uses: taiki-e/install-action@v2
+        with:
+          tool: "cargo-machete@0.9.1"
+
+      - name: Run cargo-machete
+        run: cargo machete
+
+  lint-and-test:
+    name: Rust lint and test
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: "Set env vars"
+        shell: bash
+        run: |
+          echo "GLIBC_VERSION=$(ldd --version | head -n 1 | awk '{print $NF}')" >> $GITHUB_ENV
+
+      - name: "Disable initramfs and man-db update"
+        continue-on-error: true
+        run: |
+          sudo mkdir -p /etc/initramfs-tools/
+          echo -e 'update_initramfs=no\nbackup_initramfs=no' | sudo tee /etc/initramfs-tools/update-initramfs.conf
+          sudo rm -f /var/lib/man-db/auto-update
+
+      - name: "Install platform dependencies"
+        uses: awalsh128/cache-apt-pkgs-action@acb598e5ddbc6f68a970c5da0688d2f3a9f04d05
+        with:
+          packages: >-
+            libpipewire-0.3-dev
+            pkg-config
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Cargo cache
+        uses: swatinem/rust-cache@v2
+        with:
+          prefix-key: cargo
+          key: ${{ env.GLIBC_VERSION }}
+
+      # Clippy with SARIF output
+      - if: ${{ github.event_name == 'pull_request' }}
+        name: "Install sarif-fmt and clippy-sarif"
+        uses: taiki-e/install-action@v2
+        with:
+          tool: "clippy-sarif@0.8.0, sarif-fmt@0.8.0"
+
+      - if: ${{ github.event_name == 'pull_request' }}
+        name: "[PR] Run clippy with SARIF output"
+        shell: bash
+        run: |
+          cargo clippy --all-features --all-targets --workspace --locked --message-format=json | clippy-sarif | tee clippy-results.sarif
+          cat clippy-results.sarif | sarif-fmt --color always
+
+      - if: ${{ github.event_name == 'pull_request' }}
+        name: "[PR] Upload SARIF analysis results to GitHub"
+        uses: github/codeql-action/upload-sarif@v4
+        continue-on-error: true
+        with:
+          sarif_file: ./clippy-results.sarif
+          wait-for-processing: true
+      # /Clippy with SARIF output
+
+      - if: ${{ github.event_name != 'pull_request' }}
+        name: Run clippy with standard output
+        run: cargo clippy --all-features --all-targets --workspace --locked
+
+      - name: Run all Rust tests
+        run: cargo test --workspace --lib -- --nocapture
