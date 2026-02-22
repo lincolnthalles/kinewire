@@ -1,13 +1,6 @@
 {
   "files.associations": {
-    "*.embeddedhtml": "html",
-    "*.sln": "vb",
-    "*.ps1.bat": "powershell",
-    "*.sublime-menu": "json",
-    "*.vmoptions": "properties",
-    "*.wsb": "xml",
-    "videodev2.h": "c",
-    "kernel.h": "c"
+    "*.h": "c",
   },
   "search.exclude": {
     "**/build/**": true,

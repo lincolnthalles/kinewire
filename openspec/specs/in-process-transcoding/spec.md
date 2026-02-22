@@ -1,8 +1,11 @@
 # in-process-transcoding Specification
 
 ## Purpose
+
 TBD - created by archiving change port-to-zune-jpeg. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: In-Process JPEG Decompression
 
 The daemon MUST decode incoming MJPEG payloads from the Kinect into uncompressed `BGRx` frames entirely within the user-space process before exposing them to PipeWire.
@@ -42,4 +45,3 @@ The daemon MUST keep the PipeWire stream alive when a JPEG frame fails to decode
 - **WHEN** `zune-jpeg` returns a decode error
 - **THEN** the daemon logs the error and emits an empty chunk for that cycle
 - **AND THEN** continues processing subsequent frames without crashing the PipeWire thread.
-

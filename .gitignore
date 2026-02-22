@@ -12,9 +12,10 @@ build/*
 !.agent/*
 !.opencode/*
 !openspec/*
-legacy_dkms
-libfreenect2
-target
+legacy_dkms/
+libfreenect2/
+pipewire/
+target/
 
 perf.data*
 

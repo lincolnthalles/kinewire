@@ -1,8 +1,11 @@
 # standards-compliance Specification
 
 ## Purpose
+
 TBD - created by archiving change refactor-to-standards. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: Wiring File Test Extraction
 
 The system SHALL keep large wiring files free of inline test blocks by placing those tests in dedicated module-local test files.
@@ -50,4 +53,3 @@ Parser code SHALL be organized into dedicated module files by stream responsibil
 - **WHEN** parser code is refactored for standards compliance
 - **THEN** color and depth parser logic are placed in dedicated files with a narrow `mod.rs` entrypoint
 - **AND THEN** parser tests remain colocated with their respective modules.
-

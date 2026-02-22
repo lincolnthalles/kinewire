@@ -5,6 +5,7 @@ The daemon currently initializes the Kinect once per session and keeps color/dep
 The change introduces idle power management driven by PipeWire client activity. The daemon should stop Kinect streaming after 10 seconds without active clients, then stay in a low-CPU standby mode until a client appears again.
 
 Constraints:
+
 - Keep the PipeWire node registered and discoverable while idle, so clients can reconnect without restarting the daemon.
 - Avoid flapping (rapid stop/start) when clients briefly disconnect.
 - Preserve reconnect behavior already present in the device session loop.
@@ -12,6 +13,7 @@ Constraints:
 ## Goals / Non-Goals
 
 **Goals:**
+
 - Detect active-consumer state from PipeWire stream lifecycle.
 - Transition to standby after a continuous 10-second idle window.
 - Stop Kinect streaming and USB ingest while in standby to reduce CPU usage.
@@ -19,6 +21,7 @@ Constraints:
 - Add clear logs for transitions: active, idle countdown, standby enter, wake.
 
 **Non-Goals:**
+
 - Changing advertised video format, resolution, or framerate.
 - Reworking JPEG decode architecture.
 - Adding persistent configuration knobs for idle timeout in this change.
@@ -28,6 +31,7 @@ Constraints:
 ### 1) Add a runtime state machine in the session controller
 
 Use explicit states in `src/main.rs` for stream lifecycle orchestration:
+
 - `Active`: Kinect initialized and streaming.
 - `IdlePending`: no clients detected, timer running.
 - `Standby`: Kinect streams stopped; waiting for demand.
@@ -35,6 +39,7 @@ Use explicit states in `src/main.rs` for stream lifecycle orchestration:
 The state machine centralizes policy and prevents ad-hoc branching across USB/PipeWire code.
 
 Alternatives considered:
+
 - Keep implicit boolean flags in loops: rejected due to higher risk of racey transitions.
 - Kill/recreate the whole daemon process: rejected as operationally disruptive.
 
@@ -45,6 +50,7 @@ Expose a lightweight activity signal from `pw::ColorSource` (e.g., atomic flag o
 `src/pw.rs` already receives stream state callbacks; use that as the source of truth for demand.
 
 Alternatives considered:
+
 - Poll PipeWire graph externally with shell/CLI tools: rejected as brittle and expensive.
 - Infer demand indirectly from frame queue drain rate: rejected as ambiguous and laggy.
 
@@ -55,6 +61,7 @@ On idle timeout, stop color/depth streams and disable transfer pathways, but kee
 Wake path reuses existing session initialization steps to avoid duplicating protocol sequencing logic.
 
 Alternatives considered:
+
 - Destroy/recreate PipeWire stream on each idle cycle: rejected because it can break client discovery expectations and adds churn.
 - Keep USB loop alive and only skip decode: rejected because USB/parse activity still burns CPU.
 
@@ -63,6 +70,7 @@ Alternatives considered:
 Use a monotonic timer that starts when client activity drops to zero. Enter standby only if inactivity remains continuous for 10 seconds.
 
 Alternatives considered:
+
 - Immediate standby on disconnect: rejected due to reconnect flapping.
 - Longer adaptive timeout: deferred; adds policy complexity without current requirement.
 
