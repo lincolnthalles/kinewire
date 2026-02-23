@@ -2,11 +2,14 @@
 //!
 //! The color stream delivers a series of USB bulk packets. Each "frame" starts
 //! with a `kinect2_color_header` (8 bytes: sequence + 0x42424242 magic) and ends
-//! with a short packet (< BULK_SIZE = 0x8000 bytes). The JPEG image data
-//! immediately follows the header in the first packet and continues across
-//! subsequent full-size packets.
+//! with a short packet (< BULK_SIZE = 0x8000 bytes).
+//!
+//! The JPEG image data immediately follows the header in the first
+//! packet and continues across subsequent full-size packets.
 //!
 //! Reference: `legacy_dkms/src/kinect2.c:sd_pkt_scan_color`
+//!
+//! Reference: <https://github.com/yoshimoto/gspca-kinect2/blob/master/kinect2.c#L176>
 const COLOR_MAGIC: u32 = 0x42424242;
 
 /// Maximum full-sized bulk transfer for a color packet.

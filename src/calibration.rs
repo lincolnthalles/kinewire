@@ -3,6 +3,8 @@ use serde::Serialize;
 
 /// Color camera intrinsic and depth-to-color mapping parameters (page 0x04).
 /// Matches `kinect2_color_camera_param` from `legacy_dkms/src/kinect2.h`.
+///
+/// <https://github.com/yoshimoto/gspca-kinect2/blob/master/kinect2.h#L30>
 #[derive(Debug, Clone, Serialize)]
 #[allow(dead_code)]
 pub struct ColorCameraParam {

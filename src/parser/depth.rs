@@ -8,6 +8,8 @@
 //! for `subsequence == 9` before accepting sub-packet `0`.
 //!
 //! Reference: `legacy_dkms/src/kinect2.c:sd_pkt_scan_depth`
+//!
+//! Reference: <https://github.com/yoshimoto/gspca-kinect2/blob/master/kinect2.c#L198>
 const FOOTER_SIZE: usize = 6 * 4 + 32 * 4; // 6 u32s fixed + 32 u32 fields = 152 bytes
 const DEPTH_IMAGE_SIZE: usize = 512 * 424 * 11 / 8; // Y11BPACK
 

@@ -24,8 +24,10 @@ env:
   CARGO_INCREMENTAL: 1
   RUSTFLAGS: -Copt-level=1 -Cstrip=symbols -Ccodegen-units=256
   APT_PKGS: >-
-    libpipewire-0.3-dev
     pkg-config
+    libclang-dev
+    libpipewire-0.3-dev
+    libspa-0.2-dev
 
 jobs:
   fmt:
@@ -70,7 +72,7 @@ jobs:
       contents: read
       security-events: write
 
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
