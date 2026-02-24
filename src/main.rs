@@ -200,7 +200,7 @@ async fn run_device_session(
             action = handle_tick(&mut state, color_source);
         }
 
-        execute_session_action(action, &mut kinect, &mut color_loop).await?;
+        execute_session_action(action, &mut kinect, &mut color_loop, color_source).await?;
     }
 
     info!("Session complete: {} JPEG frames.", frames_completed);
@@ -248,6 +248,7 @@ async fn execute_session_action(
     action: SessionAction,
     kinect: &mut usb::KinectDevice,
     color_loop: &mut Option<usb::ColorLoop>,
+    color_source: &pw::ColorSource,
 ) -> Result<()> {
     match action {
         SessionAction::None => {}
@@ -265,6 +266,7 @@ async fn execute_session_action(
                 "No active clients for {}s: entering standby and stopping Kinect streams",
                 IDLE_STANDBY_SECS
             );
+            color_source.clear_frame_buffer();
             stop_streaming(kinect, color_loop).await;
         }
         SessionAction::Wake => {

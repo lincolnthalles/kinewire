@@ -31,6 +31,8 @@ pub struct ColorSource {
     _thread: std::thread::JoinHandle<()>,
     /// Whether any PipeWire client is actively streaming.
     active_clients: Arc<AtomicBool>,
+    /// Flag to signal the PipeWire thread to clear its frame buffer.
+    clear_requested: Arc<AtomicBool>,
 }
 
 impl ColorSource {
@@ -44,11 +46,18 @@ impl ColorSource {
         let name = node_name.to_owned();
         let active_clients = Arc::new(AtomicBool::new(false));
         let active_clients_thread = Arc::clone(&active_clients);
+        let clear_requested = Arc::new(AtomicBool::new(false));
+        let clear_requested_thread = Arc::clone(&clear_requested);
 
         let thread = std::thread::Builder::new()
             .name("pw-color".to_owned())
             .spawn(move || {
-                if let Err(e) = run_pw_thread(&name, frame_rx, active_clients_thread) {
+                if let Err(e) = run_pw_thread(
+                    &name,
+                    frame_rx,
+                    active_clients_thread,
+                    clear_requested_thread,
+                ) {
                     tracing::error!("PipeWire color thread exited with error: {}", e);
                 }
             })
@@ -58,11 +67,16 @@ impl ColorSource {
             frame_tx,
             _thread: thread,
             active_clients,
+            clear_requested,
         })
     }
 
     pub fn has_active_clients(&self) -> bool {
         self.active_clients.load(Ordering::SeqCst)
+    }
+
+    pub fn clear_frame_buffer(&self) {
+        self.clear_requested.store(true, Ordering::SeqCst);
     }
 }
 
@@ -77,12 +91,17 @@ struct UserData {
     decode_options: DecoderOptions,
     /// Last successfully decoded frame for error recovery
     last_frame: Vec<u8>,
+    /// Flag to clear the frame buffer on next process
+    clear_requested: Arc<AtomicBool>,
+    /// Emit one black frame after clearing to flush stale displayed frame.
+    emit_black_frame_once: bool,
 }
 
 fn run_pw_thread(
     node_name: &str,
     frame_rx: mpsc::Receiver<Vec<u8>>,
     active_clients: Arc<AtomicBool>,
+    clear_requested: Arc<AtomicBool>,
 ) -> anyhow::Result<()> {
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None)
@@ -114,6 +133,8 @@ fn run_pw_thread(
         bpp: 4,
         decode_options,
         last_frame: vec![0u8; 1920 * 1080 * 4],
+        clear_requested,
+        emit_black_frame_once: false,
     };
     let s = stream_rc.clone();
     let _timer = mainloop.loop_().add_timer(move |_| {
@@ -201,6 +222,13 @@ fn run_pw_thread(
 }
 
 fn process_video_frame(stream: &pw::stream::Stream, user_data: &mut UserData) {
+    if user_data.clear_requested.swap(false, Ordering::SeqCst) {
+        user_data.last_frame.fill(0);
+        while user_data.frame_rx.try_recv().is_ok() {}
+        user_data.emit_black_frame_once = true;
+        tracing::debug!("PW: frame buffer cleared to black");
+    }
+
     let Some(mut buf) = stream.dequeue_buffer() else {
         tracing::trace!("PW: no free buffers");
         return;
@@ -216,6 +244,32 @@ fn process_video_frame(stream: &pw::stream::Stream, user_data: &mut UserData) {
     let mut frame = match user_data.frame_rx.try_recv() {
         Ok(f) => f,
         Err(_) => {
+            let stride = 1920 * user_data.bpp;
+            let copy_len = stride * 1080;
+
+            if user_data.emit_black_frame_once {
+                if let Some(slice) = dest.data() {
+                    if slice.len() >= copy_len {
+                        slice[..copy_len].copy_from_slice(&user_data.last_frame[..copy_len]);
+                        let chunk = dest.chunk_mut();
+                        *chunk.offset_mut() = 0;
+                        *chunk.stride_mut() = stride as i32;
+                        *chunk.size_mut() = copy_len as u32;
+                        user_data.emit_black_frame_once = false;
+                        tracing::debug!("PW: emitted black frame after standby");
+                        return;
+                    }
+
+                    tracing::error!(
+                        "PW buffer too small for black frame! (mapped {}, need {})",
+                        slice.len(),
+                        copy_len
+                    );
+                } else {
+                    tracing::error!("PW buffer not mapped to memory for black frame");
+                }
+            }
+
             let chunk = dest.chunk_mut();
             *chunk.offset_mut() = 0;
             *chunk.stride_mut() = 0;
