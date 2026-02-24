@@ -85,16 +85,16 @@ fn run_pw_thread(
     active_clients: Arc<AtomicBool>,
 ) -> anyhow::Result<()> {
     pw::init();
-    let mainloop = pw::main_loop::MainLoop::new(None)
+    let mainloop = pw::main_loop::MainLoopRc::new(None)
         .map_err(|e| anyhow::anyhow!("PW mainloop: {}", e))?;
-    let context = pw::context::Context::new(&mainloop)
+    let context = pw::context::ContextRc::new(&mainloop, None)
         .map_err(|e| anyhow::anyhow!("PW context: {}", e))?;
     let core = context
-        .connect(None)
+        .connect_rc(None)
         .map_err(|e| anyhow::anyhow!("PW connect: {}", e))?;
 
-    let stream_rc = pw::stream::Stream::new(
-        &core,
+    let stream_rc = pw::stream::StreamRc::new(
+        core.clone(),
         node_name,
         properties! {
             *pw::keys::MEDIA_TYPE        => "Video",
@@ -115,6 +115,19 @@ fn run_pw_thread(
         decode_options,
         last_frame: vec![0u8; 1920 * 1080 * 4],
     };
+    let s = stream_rc.clone();
+    let _timer = mainloop.loop_().add_timer(move |_| {
+        let driving = s.is_driving();
+        match s.trigger_process() {
+            Ok(_) => tracing::trace!("trigger_process ok, is_driving={}", driving),
+            Err(e) => tracing::warn!("trigger_process failed: {} is_driving={}", e, driving),
+        }
+    });
+    _timer.update_timer(
+        Some(std::time::Duration::from_millis(1)),
+        Some(std::time::Duration::from_nanos(33_333_333)),
+    );
+
     let _listener = stream_rc
         .add_local_listener_with_user_data(data)
         .state_changed({
@@ -182,24 +195,12 @@ fn run_pw_thread(
         )
         .map_err(|e| anyhow::anyhow!("PW stream connect: {}", e))?;
 
-    let _timer = mainloop.loop_().add_timer(move |_| {
-        let driving = stream_rc.is_driving();
-        match stream_rc.trigger_process() {
-            Ok(_) => tracing::trace!("trigger_process ok, is_driving={}", driving),
-            Err(e) => tracing::warn!("trigger_process failed: {} is_driving={}", e, driving),
-        }
-    });
-    _timer.update_timer(
-        Some(std::time::Duration::from_millis(1)),
-        Some(std::time::Duration::from_nanos(33_333_333)),
-    );
-
     tracing::info!("PipeWire color stream '{}' running", node_name);
     mainloop.run();
     Ok(())
 }
 
-fn process_video_frame(stream: &pw::stream::StreamRef, user_data: &mut UserData) {
+fn process_video_frame(stream: &pw::stream::Stream, user_data: &mut UserData) {
     let Some(mut buf) = stream.dequeue_buffer() else {
         tracing::trace!("PW: no free buffers");
         return;
