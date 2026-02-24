@@ -19,17 +19,15 @@ rpm:
 # Install Kinewire to the system (requires sudo)
 [group('install from source')]
 install: build
-    sudo cp target/release/kinewire /usr/bin/kinewire
-    sudo cp packaging/99-kinewire.rules /usr/lib/udev/rules.d/99-kinewire.rules
-    sudo cp packaging/kinewire.service /usr/lib/systemd/user/kinewire.service
+    sudo install -Dm 755 target/release/kinewire /usr/bin/kinewire
+    sudo install -Dm 644 packaging/99-kinewire.rules /usr/lib/udev/rules.d/99-kinewire.rules
+    sudo install -Dm 644 packaging/kinewire.service /usr/lib/systemd/user/kinewire.service
     sudo udevadm control --reload-rules
     sudo udevadm trigger
     systemctl --user daemon-reload
+    systemctl --user enable --now kinewire
     @echo "======================================================================"
     @echo "Kinewire has been installed successfully."
-    @echo "To enable the service for your current user, run:"
-    @echo ""
-    @echo "  systemctl --user enable --now kinewire"
     @echo "======================================================================"
 
 # Uninstall kinewire from the system (requires sudo)
