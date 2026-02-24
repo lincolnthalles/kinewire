@@ -22,6 +22,7 @@ use zune_jpeg::JpegDecoder;
 /// Maximum number of assembled JPEG frames buffered between the USB reader and
 /// the PipeWire thread. Older frames are dropped when the queue is full.
 const FRAME_QUEUE_DEPTH: usize = 4;
+const FIRST_FRAME_VALID_STREAK_REQUIRED: u8 = 3;
 
 /// Color camera node — a PipeWire video source that pushes JPEG frames.
 pub struct ColorSource {
@@ -72,11 +73,11 @@ impl ColorSource {
     }
 
     pub fn has_active_clients(&self) -> bool {
-        self.active_clients.load(Ordering::SeqCst)
+        self.active_clients.load(Ordering::Acquire)
     }
 
     pub fn clear_frame_buffer(&self) {
-        self.clear_requested.store(true, Ordering::SeqCst);
+        self.clear_requested.store(true, Ordering::Release);
     }
 }
 
@@ -93,8 +94,10 @@ struct UserData {
     last_frame: Vec<u8>,
     /// Flag to clear the frame buffer on next process
     clear_requested: Arc<AtomicBool>,
-    /// Emit one black frame after clearing to flush stale displayed frame.
-    emit_black_frame_once: bool,
+    /// Suppress output until first valid decode after startup/wake.
+    waiting_for_valid_first_frame: bool,
+    /// Count consecutive successful decodes while first-frame gate is active.
+    valid_first_frame_streak: u8,
 }
 
 fn run_pw_thread(
@@ -134,7 +137,8 @@ fn run_pw_thread(
         decode_options,
         last_frame: vec![0u8; 1920 * 1080 * 4],
         clear_requested,
-        emit_black_frame_once: false,
+        waiting_for_valid_first_frame: true,
+        valid_first_frame_streak: 0,
     };
     let s = stream_rc.clone();
     let _timer = mainloop.loop_().add_timer(move |_| {
@@ -162,7 +166,7 @@ fn run_pw_thread(
                 );
 
                 let now_active = new == pw::stream::StreamState::Streaming;
-                let was_active = active_clients.swap(now_active, Ordering::SeqCst);
+                let was_active = active_clients.swap(now_active, Ordering::AcqRel);
                 if now_active && !was_active {
                     tracing::info!("PipeWire client activity: active");
                 } else if !now_active && was_active {
@@ -222,11 +226,12 @@ fn run_pw_thread(
 }
 
 fn process_video_frame(stream: &pw::stream::Stream, user_data: &mut UserData) {
-    if user_data.clear_requested.swap(false, Ordering::SeqCst) {
+    if user_data.clear_requested.swap(false, Ordering::AcqRel) {
         user_data.last_frame.fill(0);
         while user_data.frame_rx.try_recv().is_ok() {}
-        user_data.emit_black_frame_once = true;
-        tracing::debug!("PW: frame buffer cleared to black");
+        user_data.waiting_for_valid_first_frame = true;
+        user_data.valid_first_frame_streak = 0;
+        tracing::debug!("PW: frame buffer cleared; waiting for first valid frame");
     }
 
     let Some(mut buf) = stream.dequeue_buffer() else {
@@ -244,32 +249,6 @@ fn process_video_frame(stream: &pw::stream::Stream, user_data: &mut UserData) {
     let mut frame = match user_data.frame_rx.try_recv() {
         Ok(f) => f,
         Err(_) => {
-            let stride = 1920 * user_data.bpp;
-            let copy_len = stride * 1080;
-
-            if user_data.emit_black_frame_once {
-                if let Some(slice) = dest.data() {
-                    if slice.len() >= copy_len {
-                        slice[..copy_len].copy_from_slice(&user_data.last_frame[..copy_len]);
-                        let chunk = dest.chunk_mut();
-                        *chunk.offset_mut() = 0;
-                        *chunk.stride_mut() = stride as i32;
-                        *chunk.size_mut() = copy_len as u32;
-                        user_data.emit_black_frame_once = false;
-                        tracing::debug!("PW: emitted black frame after standby");
-                        return;
-                    }
-
-                    tracing::error!(
-                        "PW buffer too small for black frame! (mapped {}, need {})",
-                        slice.len(),
-                        copy_len
-                    );
-                } else {
-                    tracing::error!("PW buffer not mapped to memory for black frame");
-                }
-            }
-
             let chunk = dest.chunk_mut();
             *chunk.offset_mut() = 0;
             *chunk.stride_mut() = 0;
@@ -286,14 +265,27 @@ fn process_video_frame(stream: &pw::stream::Stream, user_data: &mut UserData) {
     let stride = 1920 * user_data.bpp;
     let copy_len = stride * 1080;
 
-    let mut valid_len = frame.len();
-    for i in (1..frame.len()).rev() {
-        if frame[i - 1] == 0xFF && frame[i] == 0xD9 {
-            valid_len = i + 1;
-            break;
+    let Some(clean_frame) = extract_clean_frame(&frame) else {
+        tracing::warn!("PW: dropped frame with invalid JPEG markers");
+        if user_data.waiting_for_valid_first_frame {
+            user_data.valid_first_frame_streak = 0;
+        } else if let Some(slice) = dest.data()
+            && slice.len() >= copy_len
+        {
+            slice[..copy_len].copy_from_slice(&user_data.last_frame[..copy_len]);
+            let chunk = dest.chunk_mut();
+            *chunk.offset_mut() = 0;
+            *chunk.stride_mut() = stride as i32;
+            *chunk.size_mut() = copy_len as u32;
+            return;
         }
-    }
-    let clean_frame = &frame[..valid_len];
+
+        let chunk = dest.chunk_mut();
+        *chunk.offset_mut() = 0;
+        *chunk.stride_mut() = 0;
+        *chunk.size_mut() = 0;
+        return;
+    };
 
     if let Some(slice) = dest.data() {
         if slice.len() < copy_len {
@@ -307,7 +299,36 @@ fn process_video_frame(stream: &pw::stream::Stream, user_data: &mut UserData) {
             return;
         }
 
-        if !decode_and_copy_frame(clean_frame, slice, user_data) {
+        let allow_fallback = !user_data.waiting_for_valid_first_frame;
+        let decode_result =
+            decode_and_copy_frame(clean_frame, slice, user_data, allow_fallback);
+        if user_data.waiting_for_valid_first_frame {
+            match decode_result {
+                DecodeResult::Decoded => {
+                    user_data.valid_first_frame_streak =
+                        user_data.valid_first_frame_streak.saturating_add(1);
+                    if user_data.valid_first_frame_streak < FIRST_FRAME_VALID_STREAK_REQUIRED {
+                        let chunk = dest.chunk_mut();
+                        *chunk.offset_mut() = 0;
+                        *chunk.stride_mut() = 0;
+                        *chunk.size_mut() = 0;
+                        return;
+                    }
+
+                    user_data.waiting_for_valid_first_frame = false;
+                    user_data.valid_first_frame_streak = 0;
+                    tracing::debug!("PW: stable valid frames reached; resuming output");
+                }
+                DecodeResult::Recovered | DecodeResult::Failed => {
+                    user_data.valid_first_frame_streak = 0;
+                    let chunk = dest.chunk_mut();
+                    *chunk.offset_mut() = 0;
+                    *chunk.stride_mut() = 0;
+                    *chunk.size_mut() = 0;
+                    return;
+                }
+            }
+        } else if matches!(decode_result, DecodeResult::Failed) {
             let chunk = dest.chunk_mut();
             *chunk.size_mut() = 0;
             return;
@@ -327,11 +348,32 @@ fn process_video_frame(stream: &pw::stream::Stream, user_data: &mut UserData) {
     tracing::trace!("PW: delivered frame ({} bytes)", copy_len);
 }
 
+enum DecodeResult {
+    Decoded,
+    Recovered,
+    Failed,
+}
+
+pub(crate) fn extract_clean_frame(frame: &[u8]) -> Option<&[u8]> {
+    if frame.len() < 4 || frame[0] != 0xFF || frame[1] != 0xD8 {
+        return None;
+    }
+
+    for i in (1..frame.len()).rev() {
+        if frame[i - 1] == 0xFF && frame[i] == 0xD9 {
+            return Some(&frame[..=i]);
+        }
+    }
+
+    None
+}
+
 fn decode_and_copy_frame(
     clean_frame: &[u8],
     slice: &mut [u8],
     user_data: &mut UserData,
-) -> bool {
+    allow_fallback: bool,
+) -> DecodeResult {
     let mut decoder = JpegDecoder::new_with_options(
         std::io::Cursor::new(clean_frame),
         user_data.decode_options,
@@ -339,7 +381,7 @@ fn decode_and_copy_frame(
 
     if let Err(e) = decoder.decode_headers() {
         tracing::error!("JPEG header decode error: {:?}", e);
-        return false;
+        return DecodeResult::Failed;
     }
 
     let out_size = decoder.output_buffer_size().unwrap_or(0);
@@ -349,7 +391,7 @@ fn decode_and_copy_frame(
             out_size,
             slice.len()
         );
-        return false;
+        return DecodeResult::Failed;
     }
 
     let out_colorspace = decoder.output_colorspace().unwrap_or(ColorSpace::Unknown);
@@ -358,9 +400,14 @@ fn decode_and_copy_frame(
         let res = decoder.decode_into(&mut slice[..out_size]);
         if let Err(e) = res {
             tracing::warn!("JPEG partial decode (stream continues): {:?}", e);
-            slice[..out_size].copy_from_slice(&user_data.last_frame[..out_size]);
+            if allow_fallback {
+                slice[..out_size].copy_from_slice(&user_data.last_frame[..out_size]);
+                return DecodeResult::Recovered;
+            }
+            DecodeResult::Failed
         } else {
             user_data.last_frame[..out_size].copy_from_slice(&slice[..out_size]);
+            DecodeResult::Decoded
         }
     } else {
         tracing::trace!(
@@ -394,16 +441,20 @@ fn decode_and_copy_frame(
                 "Unsupported output colorspace or dimension mismatch: {:?}",
                 out_colorspace
             );
-            return false;
+            return DecodeResult::Failed;
         }
 
         if decode_res.is_err() {
-            slice[..out_size].copy_from_slice(&user_data.last_frame[..out_size]);
+            if allow_fallback {
+                slice[..out_size].copy_from_slice(&user_data.last_frame[..out_size]);
+                return DecodeResult::Recovered;
+            }
+            DecodeResult::Failed
         } else {
             user_data.last_frame[..out_size].copy_from_slice(&slice[..out_size]);
+            DecodeResult::Decoded
         }
     }
-    true
 }
 
 fn build_format_pod(format: pw::spa::param::video::VideoFormat) -> anyhow::Result<Vec<u8>> {

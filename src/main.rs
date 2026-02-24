@@ -315,3 +315,6 @@ async fn stop_streaming(
 
 #[cfg(test)]
 mod main_tests;
+
+#[cfg(test)]
+mod pw_tests;
