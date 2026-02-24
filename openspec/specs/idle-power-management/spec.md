@@ -45,3 +45,12 @@ The daemon MUST debounce short client disconnects so it does not enter standby b
 - **WHEN** all clients disconnect but at least one client reconnects before 4 seconds elapse
 - **THEN** the daemon remains in active streaming state
 - **AND THEN** standby is not entered for that transient disconnect.
+
+### Requirement: IPM-5 Notify PipeWire Provider on Standby
+
+The idle power management MUST signal the PipeWire provider to clear its frame buffer when entering standby.
+
+#### Scenario: Standby triggers frame buffer clear
+- **WHEN** the daemon executes `EnterStandby` action
+- **THEN** the PipeWire provider is notified to clear its frame buffer
+- **AND THEN** frame buffer is cleared before Kinect streams are stopped
