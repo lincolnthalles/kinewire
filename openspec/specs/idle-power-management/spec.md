@@ -8,11 +8,11 @@ TBD - created by archiving change auto-sleep-on-inactivity. Update Purpose after
 
 ### Requirement: IPM-1 Idle Timeout Transition to Standby
 
-The daemon MUST transition from active streaming to standby when no PipeWire clients are active for a continuous 10-second interval.
+The daemon MUST transition from active streaming to standby when no PipeWire clients are active for a continuous 4-second interval.
 
 #### Scenario: Idle threshold reached
 
-- **WHEN** the daemon observes zero active PipeWire clients continuously for 10 seconds
+- **WHEN** the daemon observes zero active PipeWire clients continuously for 4 seconds
 - **THEN** it transitions to standby state
 - **AND THEN** it records the standby transition in lifecycle logs.
 
@@ -38,10 +38,10 @@ The daemon MUST automatically wake from standby and reinitialize Kinect streamin
 
 ### Requirement: IPM-4 Idle Debounce Against Client Churn
 
-The daemon MUST debounce short client disconnects so it does not enter standby before the 10-second idle interval completes.
+The daemon MUST debounce short client disconnects so it does not enter standby before the 4-second idle interval completes.
 
 #### Scenario: Brief disconnect shorter than threshold
 
-- **WHEN** all clients disconnect but at least one client reconnects before 10 seconds elapse
+- **WHEN** all clients disconnect but at least one client reconnects before 4 seconds elapse
 - **THEN** the daemon remains in active streaming state
 - **AND THEN** standby is not entered for that transient disconnect.

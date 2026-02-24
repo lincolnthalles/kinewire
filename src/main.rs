@@ -26,7 +26,7 @@ fn print_version() {
 
 /// How long to wait before retrying after a disconnect (seconds).
 const RECONNECT_DELAY_SECS: u64 = 3;
-const IDLE_STANDBY_SECS: u64 = 10;
+const IDLE_STANDBY_SECS: u64 = 4;
 const CONTROL_TICK_MS: u64 = 100;
 
 #[derive(Debug, Clone, Copy)]

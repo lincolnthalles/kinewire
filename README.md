@@ -4,7 +4,7 @@
 
 Kinewire is a user-space daemon to use the Xbox One Kinect (a.k.a Kinect V2) as a webcam on Linux via PipeWire.
 
-The daemon runs under 15 MB of RAM and idles with very low CPU usage. It turns the Kinect off when no clients are connected for 10 seconds and turns it back on when a client connects to the camera.
+The daemon runs under 15 MB of RAM and idles with very low CPU usage. It turns the Kinect off when no clients are connected for 4 seconds and turns it back on when a client connects to the camera.
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/lincolnthalles/kinewire)
 
