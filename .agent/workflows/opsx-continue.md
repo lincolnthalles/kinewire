@@ -1,5 +1,7 @@
 ---
-description: Continue working on a change - create the next artifact (Experimental)
+description: Continue working on a change - create the next artifact
+# model: opencode/minimax-m2.5-free
+model: z-ai/glm-5:free
 ---
 
 Continue working on a change by creating the next artifact.
@@ -25,7 +27,7 @@ Continue working on a change by creating the next artifact.
 2. **Check current status**
 
    ```bash
-   openspec status --change "<name>" --json
+   openspec status --json --change "<name>"
    ```
 
    Parse the JSON to understand current state. The response includes:

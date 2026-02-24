@@ -1,5 +1,7 @@
 ---
 description: Archive multiple completed changes at once
+# model: opencode/minimax-m2.5-free
+model: z-ai/glm-5:free
 ---
 
 Archive multiple completed changes in a single operation.
@@ -29,7 +31,7 @@ This skill allows you to batch-archive changes, handling spec conflicts intellig
 
    For each selected change, collect:
 
-   a. **Artifact status** - Run `openspec status --change "<name>" --json`
+   a. **Artifact status** - Run `openspec status --json --change "<name>"`
       - Parse `schemaName` and `artifacts` list
       - Note which artifacts are `done` vs other states
 
@@ -78,11 +80,11 @@ This skill allows you to batch-archive changes, handling spec conflicts intellig
 
    ```markdown
    | Change               | Artifacts | Tasks | Specs   | Conflicts | Status |
-   |---------------------|-----------|-------|---------|-----------|--------|
-   | schema-management   | Done      | 5/5   | 2 delta | None      | Ready  |
-   | project-config      | Done      | 3/3   | 1 delta | None      | Ready  |
-   | add-oauth           | Done      | 4/4   | 1 delta | auth (!)  | Ready* |
-   | add-verify-skill    | 1 left    | 2/5   | None    | None      | Warn   |
+   |----------------------|-----------|-------|---------|-----------|--------|
+   | schema-management    | Done      | 5/5   | 2 delta | None      | Ready  |
+   | project-config       | Done      | 3/3   | 1 delta | None      | Ready  |
+   | add-oauth            | Done      | 4/4   | 1 delta | auth (!)  | Ready* |
+   | add-verify-skill     | 1 left    | 2/5   | None    | None      | Warn   |
    ```
 
    For conflicts, show the resolution:

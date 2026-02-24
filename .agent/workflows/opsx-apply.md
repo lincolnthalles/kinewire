@@ -1,5 +1,7 @@
 ---
-description: Implement tasks from an OpenSpec change (Experimental)
+description: Implement tasks from an OpenSpec change
+# model: opencode/minimax-m2.5-free
+model: z-ai/glm-5:free
 ---
 
 Implement tasks from an OpenSpec change.
@@ -20,7 +22,7 @@ Implement tasks from an OpenSpec change.
 2. **Check status to understand the schema**
 
    ```bash
-   openspec status --change "<name>" --json
+   openspec status --json --change "<name>"
    ```
 
    Parse the JSON to understand:
@@ -30,7 +32,7 @@ Implement tasks from an OpenSpec change.
 3. **Get apply instructions**
 
    ```bash
-   openspec instructions apply --change "<name>" --json
+   openspec instructions apply --json --change "<name>"
    ```
 
    This returns:

@@ -1,8 +1,10 @@
 ---
-description: Archive a completed change in the experimental workflow
+description: Archive a completed change in the workflow
+# model: opencode/minimax-m2.5-free
+model: z-ai/glm-5:free
 ---
 
-Archive a completed change in the experimental workflow.
+Archive a completed change in the workflow.
 
 **Input**: Optionally specify a change name after `/opsx:archive` (e.g., `/opsx:archive add-auth`). If omitted, check if it can be inferred from conversation context. If vague or ambiguous you MUST prompt for available changes.
 
@@ -19,7 +21,7 @@ Archive a completed change in the experimental workflow.
 
 2. **Check artifact completion status**
 
-   Run `openspec status --change "<name>" --json` to check artifact completion.
+   Run `openspec status --json --change "<name>"` to check artifact completion.
 
    Parse the JSON to understand:
    - `schemaName`: The workflow being used
