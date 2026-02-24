@@ -9,6 +9,21 @@ pub mod protocol;
 pub mod pw;
 pub mod usb;
 
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const GIT_HASH: &str = match option_env!("GIT_HASH") {
+    Some(h) => h,
+    None => "unknown",
+};
+
+fn handle_version_flag() -> bool {
+    let mut args = pico_args::Arguments::from_env();
+    args.contains(["-v", "--version"])
+}
+
+fn print_version() {
+    println!("kinewire {} ({})", VERSION, GIT_HASH);
+}
+
 /// How long to wait before retrying after a disconnect (seconds).
 const RECONNECT_DELAY_SECS: u64 = 3;
 const IDLE_STANDBY_SECS: u64 = 10;
@@ -68,6 +83,11 @@ fn next_state(
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    if handle_version_flag() {
+        print_version();
+        std::process::exit(0);
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
