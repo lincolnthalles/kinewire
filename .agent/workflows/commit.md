@@ -1,15 +1,9 @@
 ---
 description: git commit
-# model: opencode/kimi-k2.5
-# model: opencode/glm-5-free
-# model: opencode/minimax-m2.5-free
-# model: kilo/google/gemini-3-flash-preview
-model: kilo/z-ai/glm-5:free
-subtask: true
 ---
 
 <command>
-- If the Agent gets any text input after the last `</command>` tag (there are two in this input), try to infer the commit scope from it.
+- If the Agent gets any text input after the next `</command>` tag, try to infer the commit scope from it.
 - Never force-push.
 - Never amend pushed commits.
 - Never force-add git-ignored files.

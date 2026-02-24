@@ -22,7 +22,6 @@ env:
   GLIBC_VERSION: NOT_SET
   RUST_BACKTRACE: full
   CARGO_INCREMENTAL: 1
-  RUSTFLAGS: -Copt-level=1 -Cstrip=symbols -Ccodegen-units=256
   APT_PKGS: >-
     pkg-config
     libclang-dev
