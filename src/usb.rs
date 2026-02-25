@@ -10,8 +10,8 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 const KINECT_VID: u16 = 0x045e;
-const KINECT_PID_1: u16 = 0x02d8;
-const KINECT_PID_2: u16 = 0x02c4;
+const KINECT_NUI_SENSOR: u16 = 0x02c4;
+const KINECT_NUI_AUDIO: u16 = 0x02d8;
 
 // Color bulk endpoint MTU; matches BULK_SIZE from legacy driver.
 const COLOR_BULK_SIZE: usize = 0x8000;
@@ -45,7 +45,7 @@ pub async fn find_kinect() -> Result<DeviceInfo> {
         .context("Failed to list USB devices")?;
     for dev in devices {
         if dev.vendor_id() == KINECT_VID
-            && (dev.product_id() == KINECT_PID_1 || dev.product_id() == KINECT_PID_2)
+            && (dev.product_id() == KINECT_NUI_SENSOR || dev.product_id() == KINECT_NUI_AUDIO)
         {
             return Ok(dev);
         }
