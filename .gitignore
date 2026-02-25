@@ -1,17 +1,8 @@
-*~
-*.o
-*.ko
-*.mod.?
-Module.symvers
-modules.order
-.tmp_versions/
-*.cmd
-build/*
+!.agent/**
+!.opencode/**
+!openspec/**
 
-# rewrite
-!.agent/*
-!.opencode/*
-!openspec/*
+
 legacy_dkms/
 libfreenect2/
 pipewire/
