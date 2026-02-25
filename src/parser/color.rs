@@ -1,15 +1,12 @@
 //! Parser for the Kinect V2 Color JPEG stream delivered over bulk endpoint 0x83.
 //!
-//! The color stream delivers a series of USB bulk packets. Each "frame" starts
-//! with a `kinect2_color_header` (8 bytes: sequence + 0x42424242 magic) and ends
-//! with a short packet (< BULK_SIZE = 0x8000 bytes).
+//! - The color stream delivers a series of USB bulk packets.
+//! - Each "frame" starts with a `kinect2_color_header` (8 bytes: sequence + 0x42424242 magic)
+//!   and ends with a short packet (< BULK_SIZE = 0x8000 bytes).
+//! - The JPEG image data immediately follows the header in the first
+//!   packet and continues across subsequent full-size packets.
 //!
-//! The JPEG image data immediately follows the header in the first
-//! packet and continues across subsequent full-size packets.
-//!
-//! Reference: `legacy_dkms/src/kinect2.c:sd_pkt_scan_color`
-//!
-//! Reference: <https://github.com/yoshimoto/gspca-kinect2/blob/master/kinect2.c#L176>
+//! Reference: [`kinect2.c:sd_pkt_scan_color`](https://github.com/yoshimoto/gspca-kinect2/blob/master/kinect2.c#L176)
 const COLOR_MAGIC: u32 = 0x42424242;
 
 /// Maximum full-sized bulk transfer for a color packet.
@@ -84,66 +81,5 @@ impl ColorParser {
     pub fn reset(&mut self) {
         self.frame_buf.clear();
         self.in_frame = false;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{BULK_SIZE, ColorParser};
-
-    fn color_packet(sequence: u32, payload: &[u8], is_first: bool) -> Vec<u8> {
-        let mut pkt = Vec::new();
-        if is_first {
-            pkt.extend_from_slice(&sequence.to_le_bytes());
-            pkt.extend_from_slice(&0x42424242_u32.to_le_bytes());
-        }
-        pkt.extend_from_slice(payload);
-        pkt
-    }
-
-    #[test]
-    fn color_single_packet_frame() {
-        let mut parser = ColorParser::new();
-        let payload = vec![0xFFu8; 100];
-        let pkt = color_packet(1, &payload, true);
-
-        let frame = parser.push(&pkt);
-
-        assert!(frame.is_some());
-        assert_eq!(frame.unwrap(), payload);
-        assert_eq!(parser.frames_completed, 1);
-    }
-
-    #[test]
-    fn color_multi_packet_frame() {
-        let mut parser = ColorParser::new();
-        let header_payload = vec![0xABu8; BULK_SIZE - 8];
-        let first_pkt = color_packet(2, &header_payload, true);
-        let last_payload = vec![0xCDu8; 512];
-        let last_pkt = color_packet(0, &last_payload, false);
-
-        let r1 = parser.push(&first_pkt);
-        let r2 = parser.push(&last_pkt);
-
-        assert!(r1.is_none());
-        assert!(r2.is_some());
-        let frame = r2.unwrap();
-        assert_eq!(&frame[..header_payload.len()], &header_payload[..]);
-        assert_eq!(&frame[header_payload.len()..], &last_payload[..]);
-    }
-
-    #[test]
-    fn color_bad_magic_drops_packet() {
-        let mut parser = ColorParser::new();
-        let mut pkt = vec![0u8; 16];
-        u32::to_le_bytes(0xDEADBEEF)
-            .iter()
-            .enumerate()
-            .for_each(|(i, b)| pkt[4 + i] = *b);
-
-        let frame = parser.push(&pkt);
-
-        assert!(frame.is_none());
-        assert_eq!(parser.frames_dropped, 1);
     }
 }

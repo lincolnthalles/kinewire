@@ -420,28 +420,32 @@ fn decode_and_copy_frame(
             tracing::warn!("JPEG fallback partial decode (stream continues): {:?}", e);
         }
 
-        if out_colorspace == ColorSpace::RGB && decoded_data.len() == 1920 * 1080 * 3 {
-            for (i, pixel) in decoded_data.chunks_exact(3).enumerate() {
-                let out_idx = i * 4;
-                slice[out_idx] = pixel[2]; // B
-                slice[out_idx + 1] = pixel[1]; // G
-                slice[out_idx + 2] = pixel[0]; // R
-                slice[out_idx + 3] = 255; // A
+        match (out_colorspace, decoded_data.len()) {
+            (ColorSpace::RGB, len) if len == 1920 * 1080 * 3 => {
+                for (i, pixel) in decoded_data.chunks_exact(3).enumerate() {
+                    let out_idx = i * 4;
+                    slice[out_idx] = pixel[2]; // B
+                    slice[out_idx + 1] = pixel[1]; // G
+                    slice[out_idx + 2] = pixel[0]; // R
+                    slice[out_idx + 3] = 255; // A
+                }
             }
-        } else if out_colorspace == ColorSpace::RGBA && decoded_data.len() == 1920 * 1080 * 4 {
-            for (i, pixel) in decoded_data.chunks_exact(4).enumerate() {
-                let out_idx = i * 4;
-                slice[out_idx] = pixel[2]; // B
-                slice[out_idx + 1] = pixel[1]; // G
-                slice[out_idx + 2] = pixel[0]; // R
-                slice[out_idx + 3] = pixel[3]; // A
+            (ColorSpace::RGBA, len) if len == 1920 * 1080 * 4 => {
+                for (i, pixel) in decoded_data.chunks_exact(4).enumerate() {
+                    let out_idx = i * 4;
+                    slice[out_idx] = pixel[2]; // B
+                    slice[out_idx + 1] = pixel[1]; // G
+                    slice[out_idx + 2] = pixel[0]; // R
+                    slice[out_idx + 3] = pixel[3]; // A
+                }
             }
-        } else {
-            tracing::error!(
-                "Unsupported output colorspace or dimension mismatch: {:?}",
-                out_colorspace
-            );
-            return DecodeResult::Failed;
+            _ => {
+                tracing::error!(
+                    "Unsupported output colorspace or dimension mismatch: {:?}",
+                    out_colorspace
+                );
+                return DecodeResult::Failed;
+            }
         }
 
         if decode_res.is_err() {

@@ -1,10 +1,10 @@
 //! Calibration data structures and parsing for Kinect v2 factory calibration.
+
 use serde::Serialize;
 
 /// Color camera intrinsic and depth-to-color mapping parameters (page 0x04).
-/// Matches `kinect2_color_camera_param` from `legacy_dkms/src/kinect2.h`.
 ///
-/// <https://github.com/yoshimoto/gspca-kinect2/blob/master/kinect2.h#L30>
+/// Reference: [`kinect2.h:kinect2_color_camera_param`](https://github.com/yoshimoto/gspca-kinect2/blob/master/kinect2.h#L30)
 #[derive(Debug, Clone, Serialize)]
 #[allow(dead_code)]
 pub struct ColorCameraParam {
@@ -37,7 +37,8 @@ pub struct ColorCameraParam {
 }
 
 /// Depth camera intrinsic and distortion parameters (page 0x03).
-/// Matches `kinect2_depth_camera_param` from `legacy_dkms/src/kinect2.h`.
+///
+/// Reference: [`kinect2.h:kinect2_depth_camera_param`](https://github.com/yoshimoto/gspca-kinect2/blob/master/kinect2.h#L73).
 #[derive(Debug, Clone, Serialize)]
 pub struct DepthCameraParam {
     pub fx: f32,
@@ -59,8 +60,7 @@ pub struct Calibration {
     pub depth: DepthCameraParam,
 }
 
-// ── parsing helpers ────────────────────────────────────────────────────────────
-
+// -- parsing helpers --
 fn read_u8(buf: &[u8], offset: &mut usize) -> u8 {
     let v = buf[*offset];
     *offset += 1;
@@ -72,6 +72,7 @@ fn read_f32(buf: &[u8], offset: &mut usize) -> f32 {
     *offset += 4;
     f32::from_le_bytes(bytes)
 }
+// --
 
 pub fn parse_color_param(buf: &[u8]) -> anyhow::Result<ColorCameraParam> {
     // 1 u8 (table_id) + 26 f32s (4 bytes each) = 105 bytes.

@@ -1,15 +1,13 @@
-//! Parser for the Kinect V2 Depth stream delivered as isochronous packets on
-//! endpoint 0x84.
+//! Parser for the Kinect V2 Depth stream delivered as isochronous packets on endpoint 0x84.
 //!
-//! The depth stream delivers a sequence of isochronous packets. Each packet
-//! is either a full-sized packet (`pkt_size`) or a short footer packet tagged
-//! with `kinect2_depth_footer`. Ten sub-packets (subsequence 0-9) together
-//! form one complete depth frame. Synchronisation is established by waiting
-//! for `subsequence == 9` before accepting sub-packet `0`.
+//! - The depth stream delivers a sequence of isochronous packets.
+//! - Each packet is either a full-sized packet (`pkt_size`) or a short footer packet tagged
+//!   with `kinect2_depth_footer`.//!
+//! - Ten sub-packets (subsequence 0-9) together form one complete depth frame.//!
+//! - Synchronisation is established by waiting for `subsequence == 9` before accepting sub-packet `0`.
 //!
-//! Reference: `legacy_dkms/src/kinect2.c:sd_pkt_scan_depth`
-//!
-//! Reference: <https://github.com/yoshimoto/gspca-kinect2/blob/master/kinect2.c#L198>
+//! Reference: [`kinect2.c:sd_pkt_scan_depth`](https://github.com/yoshimoto/gspca-kinect2/blob/master/kinect2.c#L198)
+
 const FOOTER_SIZE: usize = 6 * 4 + 32 * 4; // 6 u32s fixed + 32 u32 fields = 152 bytes
 const DEPTH_IMAGE_SIZE: usize = 512 * 424 * 11 / 8; // Y11BPACK
 
@@ -50,8 +48,8 @@ impl DepthParser {
 
     /// Feed a raw isochronous depth packet into the parser.
     ///
-    /// Returns `Some(raw_depth_bytes)` when all 10 sub-packets for a frame
-    /// have been collected and the frame is valid.
+    /// Returns `Some(raw_depth_bytes)` when all 10 sub-packets
+    /// for a frame have been collected and the frame is valid.
     pub fn push(&mut self, pkt: &[u8], pkt_size: usize) -> Option<Vec<u8>> {
         if pkt.len() != pkt_size {
             // Short packet: footer packet.
@@ -106,28 +104,5 @@ impl DepthParser {
     pub fn reset(&mut self) {
         self.frame_buf.clear();
         self.synced = false;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::DepthParser;
-
-    #[test]
-    fn depth_syncs_on_subsequence_9() {
-        let mut parser = DepthParser::new();
-        let pkt_size = 512;
-        let depth_image_size: u32 = 512 * 424 * 11 / 8;
-
-        let mut footer_pkt = vec![0u8; 152];
-        footer_pkt[16..20].copy_from_slice(&9_u32.to_le_bytes());
-        footer_pkt[20..24].copy_from_slice(&depth_image_size.to_le_bytes());
-
-        let r = parser.push(&footer_pkt, pkt_size);
-
-        assert!(r.is_none());
-
-        let full_pkt = vec![0u8; pkt_size];
-        parser.push(&full_pkt, pkt_size);
     }
 }

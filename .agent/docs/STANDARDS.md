@@ -51,11 +51,11 @@ This document defines the standards AI agents must enforce in Rust codebases. Ke
 - Prefer descriptive names over abbreviations, especially for exported items.
 - Use abbreviations for short-lived variables in small scopes (<=5 lines). Single-letter variables are preferred in this case.
 - Prefer functional style for logic that can be expressed in a small elegant operation, especially with iterators: `map`, `filter`, `fold`, etc. Fallback to imperative style when it improves readability or performance on hot paths.
-- When naming things, sort by most significant word (big endian naming): `latency_ms_max` is much better than `max_latency_ms`.
-  Also apply this to file naming.
+- When naming things, sort by most significant word (big endian naming): `latency_ms_max` is much better than `max_latency_ms`. Also apply this to file naming.
 - Boolean: `isEnabled`, `hasAccess`, `shouldRetry`.
 - Infuse names with meaning: `fetcher: Fetcher` -> `api: Fetcher`.
 - Keep functions focused and readable; split when responsibilities diverge.
+- When some return value must be read, but ignored, prefer using `method().ok()` instead of `let _ = method()` to signal intentional discard.
 
 ## Testing Standards
 
@@ -71,6 +71,7 @@ This document defines the standards AI agents must enforce in Rust codebases. Ke
 - Keep `Cargo.toml` features intentional and minimal.
 - `unsafe` requires a short `SAFETY:` comment explaining the invariant being upheld.
 - Do not widen unsafe scope when a safe alternative is practical.
+- When writing module tests, prefer a single `tests.rs` file, with multiple `mod` blocks, like `mod color_tests` for testing `color.rs`, until complexity demands otherwise.
 
 ## Comments & Documentation
 
