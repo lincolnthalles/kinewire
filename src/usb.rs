@@ -1,4 +1,6 @@
-//! USB communication with the Kinect V2 device.
+//! USB communication with Kinect 2.
+
+use crate::calibration::{Calibration, parse_color_param, parse_depth_param};
 use crate::parser::color::ColorParser;
 use crate::protocol::*;
 use anyhow::{Context, Result};
@@ -6,6 +8,7 @@ use nusb::DeviceInfo;
 use nusb::transfer::{Buffer, Bulk, ControlOut, ControlType, In, Out, Recipient};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -111,8 +114,8 @@ impl KinectDevice {
             }
         }
 
-        let _ = device.detach_kernel_driver(0);
-        let _ = device.detach_kernel_driver(1);
+        device.detach_kernel_driver(0).ok();
+        device.detach_kernel_driver(1).ok();
 
         let intf_color = device
             .claim_interface(0)
@@ -169,7 +172,7 @@ impl KinectDevice {
                     index: 0,
                     data: &[],
                 },
-                std::time::Duration::from_millis(1000),
+                Duration::from_millis(1000),
             )
             .await
             .context("SET_ISOCH_DELAY control transfer failed")
@@ -187,7 +190,7 @@ impl KinectDevice {
                     index: 0,
                     data: &sel,
                 },
-                std::time::Duration::from_millis(1000),
+                Duration::from_millis(1000),
             )
             .await
             .context("SET_SEL control transfer failed")
@@ -204,7 +207,7 @@ impl KinectDevice {
                     index: 0,
                     data: &[],
                 },
-                std::time::Duration::from_millis(1000),
+                Duration::from_millis(1000),
             )
             .await
             .with_context(|| format!("SET_FEATURE failed for selector {}", feature))
@@ -236,7 +239,7 @@ impl KinectDevice {
                     index,
                     data: &[],
                 },
-                std::time::Duration::from_millis(1000),
+                Duration::from_millis(1000),
             )
             .await
             .with_context(|| {
@@ -340,11 +343,8 @@ impl KinectDevice {
 
         // 100 ms is enough to receive a normal ACK; if the transfer times out we
         // proceed anyway because the hardware ignores the usbfs OUT ACK mechanism.
-        let res_out = tokio::time::timeout(
-            std::time::Duration::from_millis(100),
-            ep_out.next_complete(),
-        )
-        .await;
+        let res_out =
+            tokio::time::timeout(Duration::from_millis(100), ep_out.next_complete()).await;
         match &res_out {
             Ok(comp) => tracing::debug!("[OUT 0x02] ack status={:?}", comp.status),
             Err(_) => tracing::debug!("[OUT 0x02] timeout (expected on usbfs) — continuing"),
@@ -353,12 +353,9 @@ impl KinectDevice {
         // Completion packet — 16 bytes on the wire; arrives BEFORE the reply data.
         // SuperSpeed wMaxPacketSize on ep 0x81 is 1024 bytes.
         ep_in.submit(Buffer::new(1024));
-        let comp_res = tokio::time::timeout(
-            std::time::Duration::from_millis(5000),
-            ep_in.next_complete(),
-        )
-        .await
-        .context("Timeout reading command completion")?;
+        let comp_res = tokio::time::timeout(Duration::from_millis(5000), ep_in.next_complete())
+            .await
+            .context("Timeout reading command completion")?;
 
         tracing::debug!(
             "[IN 0x81] completion status={:?} len={} data={:02x?}",
@@ -402,12 +399,10 @@ impl KinectDevice {
             // smaller than that produces InvalidArgument. Round up and slice afterwards.
             let buf_size = reply_len.div_ceil(1024) * 1024;
             ep_in.submit(Buffer::new(buf_size));
-            let res_in = tokio::time::timeout(
-                std::time::Duration::from_millis(5000),
-                ep_in.next_complete(),
-            )
-            .await
-            .context("Timeout reading command reply")?;
+            let res_in =
+                tokio::time::timeout(Duration::from_millis(5000), ep_in.next_complete())
+                    .await
+                    .context("Timeout reading command reply")?;
             tracing::debug!(
                 "[IN 0x81] reply status={:?} len={}",
                 res_in.status,
@@ -506,12 +501,11 @@ impl KinectDevice {
 
     /// Read factory calibration parameters from the device (color, depth).
     ///
-    /// Page layout mirrors the `sd_private_ioctl` table in `legacy_dkms/src/kinect2.c`:
     /// - page 0x04: color camera params
     /// - page 0x03: depth camera params
+    ///
+    /// Reference: [`kinect2.c:sd_private_ioctl`](https://github.com/yoshimoto/gspca-kinect2/blob/master/kinect2.c#L286)
     pub async fn read_calibration(&mut self) -> Result<crate::calibration::Calibration> {
-        use crate::calibration::{Calibration, parse_color_param, parse_depth_param};
-
         let color_size = 1 + 4 * 26; // 1 u8 + 26 f32s
         let depth_size = 4 * 10; // 10 f32s
 

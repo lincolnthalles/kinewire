@@ -1,6 +1,7 @@
 mod color_tests {
     use crate::parser::color::BULK_SIZE;
     use crate::parser::color::ColorParser;
+
     fn color_packet(sequence: u32, payload: &[u8], is_first: bool) -> Vec<u8> {
         let mut pkt = Vec::new();
         if is_first {

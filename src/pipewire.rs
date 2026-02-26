@@ -12,9 +12,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
 use pipewire as pw;
+use pw::spa::param::format::FormatProperties as FP;
+use pw::spa::param::format::{MediaSubtype, MediaType};
+use pw::spa::pod::{Value, object, property, serialize::PodSerializer};
+use pw::spa::utils::{Fraction, Rectangle, SpaTypes};
 use pw::{properties::properties, spa};
 use spa::pod::Pod;
-
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
@@ -123,7 +126,7 @@ fn run_pw_thread(
             *pw::keys::MEDIA_CATEGORY    => "Capture",
             *pw::keys::MEDIA_ROLE        => "Camera",
             *pw::keys::NODE_NAME         => node_name,
-            *pw::keys::NODE_DESCRIPTION  => "Kinect V2 Color Camera",
+            *pw::keys::NODE_DESCRIPTION  => "Kinect 2 Color Camera via Kinewire",
             "media.class"                => "Video/Source",
         },
     )
@@ -141,14 +144,14 @@ fn run_pw_thread(
         valid_first_frame_streak: 0,
     };
     let s = stream_rc.clone();
-    let _timer = mainloop.loop_().add_timer(move |_| {
+    let timer = mainloop.loop_().add_timer(move |_| {
         let driving = s.is_driving();
         match s.trigger_process() {
             Ok(_) => tracing::trace!("trigger_process ok, is_driving={}", driving),
             Err(e) => tracing::warn!("trigger_process failed: {} is_driving={}", e, driving),
         }
     });
-    _timer.update_timer(
+    timer.update_timer(
         Some(std::time::Duration::from_millis(1)),
         Some(std::time::Duration::from_nanos(33_333_333)),
     );
@@ -462,11 +465,6 @@ fn decode_and_copy_frame(
 }
 
 fn build_format_pod(format: pw::spa::param::video::VideoFormat) -> anyhow::Result<Vec<u8>> {
-    use pw::spa::param::format::FormatProperties as FP;
-    use pw::spa::param::format::{MediaSubtype, MediaType};
-    use pw::spa::pod::{Value, object, property, serialize::PodSerializer};
-    use pw::spa::utils::{Fraction, Rectangle, SpaTypes};
-
     let obj = object!(
         SpaTypes::ObjectParamFormat,
         pw::spa::param::ParamType::EnumFormat,
@@ -494,9 +492,6 @@ fn build_format_pod(format: pw::spa::param::video::VideoFormat) -> anyhow::Resul
 }
 
 fn build_buffers_pod(size: i32, stride: i32, buffers: i32) -> anyhow::Result<Vec<u8>> {
-    use pw::spa::pod::{Value, object, property, serialize::PodSerializer};
-    use pw::spa::utils::SpaTypes;
-
     struct BufProp(u32);
     impl BufProp {
         fn as_raw(&self) -> u32 {

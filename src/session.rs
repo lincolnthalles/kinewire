@@ -1,3 +1,5 @@
+//! Session lifecycle management, including state machine and main session loop.
+
 use crate::{pipewire, usb, usb_streaming};
 use anyhow::Result;
 use std::sync::Arc;

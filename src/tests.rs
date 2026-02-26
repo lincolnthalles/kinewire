@@ -1,5 +1,5 @@
 mod main_tests {
-    use crate::session_lifecycle::{SessionAction, SessionState, next_state};
+    use crate::session::{SessionAction, SessionState, next_state};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -109,7 +109,7 @@ mod cli_tests {
         let validation = validate_capture_destination(&path, false);
         assert!(validation.is_err());
 
-        let _ = std::fs::remove_file(path);
+        std::fs::remove_file(path).ok();
     }
 
     #[test]
@@ -121,7 +121,7 @@ mod cli_tests {
         let validation = validate_capture_destination(&path, true);
         assert!(validation.is_ok());
 
-        let _ = std::fs::remove_file(path);
+        std::fs::remove_file(path).ok();
     }
 }
 
@@ -149,7 +149,7 @@ mod pipewire_tests {
 }
 
 mod session_tests {
-    use crate::session_lifecycle::reconnect_needed;
+    use crate::session::reconnect_needed;
 
     #[test]
     fn reconnect_needed_when_session_errors_and_not_shutting_down() {

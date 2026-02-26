@@ -1,3 +1,7 @@
+//! USB streaming management.
+//!
+//! start/stop streams and forward frames to PipeWire.
+
 use crate::{pipewire, usb};
 use anyhow::Result;
 

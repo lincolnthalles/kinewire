@@ -3,13 +3,16 @@ use tokio::signal;
 use tracing::info;
 
 pub mod calibration;
-mod cli;
+pub mod cli;
 pub mod parser;
 pub mod pipewire;
 pub mod protocol;
-pub mod session_lifecycle;
+pub mod session;
 pub mod usb;
 pub mod usb_streaming;
+
+#[cfg(test)]
+mod tests;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -36,21 +39,13 @@ async fn main() -> Result<()> {
 
     // Spawn a task that sets the flag and sends a signal when Ctrl-C fires.
     tokio::spawn(async move {
-        let _ = signal::ctrl_c().await;
+        signal::ctrl_c().await.ok();
         info!("Ctrl-C received — shutting down after current frame…");
         shutdown_ctrl_c.store(true, std::sync::atomic::Ordering::SeqCst);
     });
 
-    session_lifecycle::run_daemon(
-        &color_source,
-        &shutdown,
-        session_lifecycle::SessionConfig::default(),
-    )
-    .await?;
+    session::run_daemon(&color_source, &shutdown, session::SessionConfig::default()).await?;
 
     info!("Kinewire Stopped.");
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;
