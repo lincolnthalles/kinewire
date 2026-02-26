@@ -2,6 +2,8 @@
 
 Define how the daemon publishes Kinect color frames to PipeWire as a camera source that OBS/WebRTC clients can consume reliably.
 
+> **Parked: IR source (2026-02-26)** — A second `Video/Source` node for depth/IR (`Kinect V2 IR`, GRAY16_LE, 512×424@30) was designed but is blocked because `nusb` lacks isochronous transfer support for EP 0x84. See `openspec/changes/add-ir-camera-device/` for full design and findings.
+
 ## Requirements
 
 ### Requirement PW-1: Camera Source Registration
@@ -83,11 +85,13 @@ The PipeWire provider MUST remain registered and discoverable while Kinect hardw
 The PipeWire provider MUST suppress frame output after initial startup and after standby wake until at least one frame decodes successfully.
 
 #### Scenario: Initial startup with early corrupt frames
+
 - **WHEN** the daemon starts and initial JPEG frames are corrupted
 - **THEN** the provider emits no visible frame chunks for those corrupted frames
 - **AND** the first emitted frame is a successfully decoded frame
 
 #### Scenario: Wake from standby with early corrupt frames
+
 - **WHEN** the daemon wakes from standby and early frames are corrupted
 - **THEN** the provider emits no visible frame chunks for those corrupted frames
 - **AND** the first emitted frame after wake is a successfully decoded frame
@@ -97,6 +101,7 @@ The PipeWire provider MUST suppress frame output after initial startup and after
 After first-frame gating completes, the provider MUST continue using last-good-frame fallback for transient decode failures during active streaming.
 
 #### Scenario: Corrupt frame during active stream
+
 - **WHEN** streaming is already active and a frame decode fails
 - **THEN** the provider falls back to the last successfully decoded frame
 - **AND** stream continuity is preserved without visible tearing spikes
@@ -106,11 +111,13 @@ After first-frame gating completes, the provider MUST continue using last-good-f
 The PipeWire provider MUST clear its internal frame buffer when the daemon transitions to standby state.
 
 #### Scenario: Standby transition clears frame buffer
+
 - **WHEN** the daemon transitions to standby state
 - **THEN** the `last_frame` buffer is cleared to black (all zeros)
 - **AND THEN** subsequent clients connecting see a black frame before fresh frames arrive
 
 #### Scenario: Active streaming preserves frame buffer
+
 - **WHEN** the daemon is actively streaming
 - **AND** a corrupted frame is decoded
 - **THEN** the last good frame is still displayed (tearing fix preserved)
