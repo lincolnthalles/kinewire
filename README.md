@@ -11,7 +11,7 @@ Kinewire is a user-space daemon to use the Kinect 2* as a webcam on Linux via Pi
 ## Highlights
 
 - Runs under 15 MB of RAM with low CPU usage.
-- Efficient idling: turns the Kinect off when no clients are connected for 4 seconds and turns it back on when a client connects to the camera.
+- Efficient idling: turns the Kinect off when no clients are connected for 4 seconds and turns it back on when a client reconnects.
 - Handles corrupted frames without disrupting the stream.
 
 ## Requirements
@@ -28,7 +28,7 @@ Kinewire is a user-space daemon to use the Kinect 2* as a webcam on Linux via Pi
 > [!IMPORTANT]  
 > As PipeWire video capture is relatively new, many applications still don't support it as of Feb 2026.
 >
-> To overcome this, use OBS Studio to capture the Kinect V2 video and share it with other applications via its virtual camera feature, which relies on V4L2.
+> To overcome this, use OBS Studio to capture the Kinect video and share it with other applications via its virtual camera feature, which relies on V4L2.
 
 ## Installation
 
@@ -61,13 +61,11 @@ sudo dnf install ./kinewire-*.rpm
 ### After installing the package
 
 > [!IMPORTANT]
-> Make sure you don't skip this step.
-
-Enable and start the service for your user:
-
-```bash
-systemctl --user enable --now kinewire
-```
+> Enable and start the service for your user:
+>
+> ```bash
+> systemctl --user enable --now kinewire
+> ```
 
 ### From Source
 
@@ -80,7 +78,7 @@ just install
 ```
 
 > [!TIP]
-> Tweak the recipes on the `justfile` if you are using a distro without systemd.
+> Tweak the recipes in the `justfile` if you are using a distro without systemd.
 
 #### Uninstall
 
@@ -90,7 +88,7 @@ just uninstall
 
 ## Troubleshooting
 
-### The camera is not detected
+Check the service logs:
 
 ```bash
 journalctl --user -u kinewire -f
@@ -98,13 +96,12 @@ journalctl --user -u kinewire -f
 
 ## AI Usage Disclosure
 
-<a href="https://daiu.org/1.0/ag-major" style="text-decoration:none; color:inherit;">
+<a href="https://daiu.org/1.0/ag-major" style="text-decoration:none; color:inherit; margin-bottom: 1em; display: block;">
   <img
     src="https://daiu.org/badge-chooser/img/daiu-ag-major.svg"
     alt="DAIU badge - AG · Major"
     style="height:32px; vertical-align:middle; margin-right:0.5rem;"
   />
-  <span>Origin: AG · Major - DAIU 1.0</span>
 </a>
 
 While it may not look like it due to strong guardrails and human curation, most of this project's code was AI-generated. It allowed this project to reach a production-ready status in a few days.
