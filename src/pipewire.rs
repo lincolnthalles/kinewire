@@ -84,7 +84,7 @@ impl ColorSource {
     }
 }
 
-// ── PipeWire thread ────────────────────────────────────────────────────────────
+// -- PipeWire thread --
 
 struct UserData {
     /// Receive end of the JPEG frame queue.

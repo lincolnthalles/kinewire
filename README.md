@@ -1,8 +1,10 @@
 # Kinewire
 
-<img height="128" src="icon2.svg" alt="app-icon" align="right" />
+<img height="128" src="icon.svg" alt="app-icon" align="right" />
 
-Kinewire is a user-space daemon to use the Kinect 2[^1] as a webcam on Linux via PipeWire.
+Kinewire is a user-space daemon to use the Kinect 2* as a webcam on Linux via PipeWire.
+
+*Xbox One Kinect, sold from 2013 to 2017
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/lincolnthalles/kinewire)
 
@@ -10,12 +12,13 @@ Kinewire is a user-space daemon to use the Kinect 2[^1] as a webcam on Linux via
 
 - Runs under 15 MB of RAM with low CPU usage.
 - Efficient idling: turns the Kinect off when no clients are connected for 4 seconds and turns it back on when a client connects to the camera.
+- Handles corrupted frames without disrupting the stream.
 
 ## Requirements
 
 - Kinect 2
-- PipeWire v0.3.34+
-- A x86-64-v3 CPU: Intel Haswell (4th gen) / AMD Excavator (2015+) or newer
+- A mainstream Linux distribution with PipeWire v0.3.34+
+- An x86-64-v3 CPU: Intel Haswell (4th gen) / AMD Excavator (2015+) or newer
 
 ## Usage
 
@@ -25,7 +28,7 @@ Kinewire is a user-space daemon to use the Kinect 2[^1] as a webcam on Linux via
 > [!IMPORTANT]  
 > As PipeWire video capture is relatively new, many applications still don't support it as of Feb 2026.
 >
-> To overcome this, use OBS Studio to source the Kinect V2 video and share it with other applications via its virtual camera feature that relies on V4L2.
+> To overcome this, use OBS Studio to capture the Kinect V2 video and share it with other applications via its virtual camera feature, which relies on V4L2.
 
 ## Installation
 
@@ -33,7 +36,7 @@ Pre-built packages are available on the [Releases](https://github.com/lincolntha
 
 ### Debian / Ubuntu
 
-Download the latest `.deb` package and install it:
+Download and install the latest `.deb` package:
 
 ```bash
 curl -s https://api.github.com/repos/lincolnthalles/kinewire/releases/latest \
@@ -45,7 +48,7 @@ sudo dpkg -i kinewire_*.deb
 
 ### Fedora / RHEL
 
-Download the latest `.rpm` package and install it:
+Download and install the latest `.rpm` package:
 
 ```bash
 curl -s https://api.github.com/repos/lincolnthalles/kinewire/releases/latest \
@@ -57,32 +60,68 @@ sudo dnf install ./kinewire-*.rpm
 
 ### After installing the package
 
+> [!IMPORTANT]
+> Make sure you don't skip this step.
+
 Enable and start the service for your user:
 
 ```bash
 systemctl --user enable --now kinewire
 ```
 
-### From Source (Development)
+### From Source
 
-You can build and install directly from source using [`just`](https://just.systems). Make sure [rust](https://rustup.rs) is set up.
+After cloning this repository, you can build and install directly from source using [`just`](https://just.systems). Make sure [rust](https://rustup.rs) is installed.
+
+#### Install
 
 ```bash
-# Build the binary
-just build
-
-# Install binary, udev rules, and systemd unit (requires sudo)
 just install
-
-# Enable the service for your user
-systemctl --user enable --now kinewire
 ```
 
-To uninstall:
+> [!TIP]
+> Tweak the recipes on the `justfile` if you are using a distro without systemd.
+
+#### Uninstall
 
 ```bash
 just uninstall
 ```
+
+## Troubleshooting
+
+### The camera is not detected
+
+```bash
+journalctl --user -u kinewire -f
+```
+
+## AI Usage Disclosure
+
+<a href="https://daiu.org/1.0/ag-major" style="text-decoration:none; color:inherit;">
+  <img
+    src="https://daiu.org/badge-chooser/img/daiu-ag-major.svg"
+    alt="DAIU badge - AG · Major"
+    style="height:32px; vertical-align:middle; margin-right:0.5rem;"
+  />
+  <span>Origin: AG · Major - DAIU 1.0</span>
+</a>
+
+While it may not look like it due to strong guardrails and human curation, most of this project's code was AI-generated. It allowed this project to reach a production-ready status in a few days.
+
+Models involved:
+
+- Gemini 3 Pro / Gemini 3.1 Pro: heavy lifting
+- Claude Opus 4.5 / Claude Opus 4.6 and GPT-5.3 Codex: review and unblocking
+
+> [!CAUTION]
+> Purely AI-Automated Pull Requests are not welcome.
+
+## Project Status
+
+This project is feature-complete, though there is room for improvement and some fluff.
+
+The main goal was to use the Kinect 2 as a webcam on Linux without having to fix kernel modules that break from time to time with system updates, and also to remove the overhead of running ffmpeg nonstop.
 
 ## Acknowledgements
 
@@ -100,7 +139,4 @@ This project is based on the following discussions and source codes:
 └─ yoshimoto/gspca-kinect2
    └── grandchild/gspca-kinect2
        └── jm2/gspca-kinect2
-           └── Kinewire
 ```
-
-[^1]: Xbox One Kinect, sold from 2013 to 2017.

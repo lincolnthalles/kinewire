@@ -26,9 +26,9 @@ install: build
     sudo udevadm trigger
     systemctl --user daemon-reload
     systemctl --user enable --now kinewire
-    @echo "======================================================================"
-    @echo "Kinewire has been installed successfully."
-    @echo "======================================================================"
+    @echo "==========================================="
+    @echo " Kinewire has been installed successfully. "
+    @echo "==========================================="
 
 # Uninstall kinewire from the system (requires sudo)
 [group('install from source')]
