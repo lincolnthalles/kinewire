@@ -1,24 +1,31 @@
 # Kinewire
 
-<img height="128" src="icon.svg" alt="app-icon" align="right" />
+<img height="128" src="icon2.svg" alt="app-icon" align="right" />
 
-Kinewire is a user-space daemon to use the Xbox One Kinect (a.k.a Kinect V2) as a webcam on Linux via PipeWire.
-
-The daemon runs under 15 MB of RAM and idles with very low CPU usage. It turns the Kinect off when no clients are connected for 4 seconds and turns it back on when a client connects to the camera.
+Kinewire is a user-space daemon to use the Kinect 2[^1] as a webcam on Linux via PipeWire.
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/lincolnthalles/kinewire)
 
-## Usage
+## Highlights
 
-As PipeWire video capture is relatively new, many applications still don't support it.
-
-To overcome this, use OBS Studio to source the Kinect V2 video and share it with other applications via its virtual camera feature.
+- Runs under 15 MB of RAM with low CPU usage.
+- Efficient idling: turns the Kinect off when no clients are connected for 4 seconds and turns it back on when a client connects to the camera.
 
 ## Requirements
 
-- Kinect v2
-- Debian or RHEL-based Linux desktop with PipeWire
-- A x86-64-v3 CPU: Intel Haswell (4th gen) / AMD Excavator (2015+) and newer
+- Kinect 2
+- PipeWire v0.3.34+
+- A x86-64-v3 CPU: Intel Haswell (4th gen) / AMD Excavator (2015+) or newer
+
+## Usage
+
+1. Install Kinewire
+2. Start the service for your user
+
+> [!IMPORTANT]  
+> As PipeWire video capture is relatively new, many applications still don't support it as of Feb 2026.
+>
+> To overcome this, use OBS Studio to source the Kinect V2 video and share it with other applications via its virtual camera feature that relies on V4L2.
 
 ## Installation
 
@@ -29,9 +36,11 @@ Pre-built packages are available on the [Releases](https://github.com/lincolntha
 Download the latest `.deb` package and install it:
 
 ```bash
+curl -s https://api.github.com/repos/lincolnthalles/kinewire/releases/latest \
+  | grep "browser_download_url.*deb\"" \
+  | cut -d '"' -f 4 \
+  | curl -L -o kinewire_latest.deb -  
 sudo dpkg -i kinewire_*.deb
-# Or using apt:
-# sudo apt install ./kinewire_*.deb
 ```
 
 ### Fedora / RHEL
@@ -39,6 +48,10 @@ sudo dpkg -i kinewire_*.deb
 Download the latest `.rpm` package and install it:
 
 ```bash
+curl -s https://api.github.com/repos/lincolnthalles/kinewire/releases/latest \
+    | grep "browser_download_url.*rpm\"" \
+    | cut -d '"' -f 4 \
+    | curl -L -o kinewire-latest.rpm -  
 sudo dnf install ./kinewire-*.rpm
 ```
 
@@ -89,3 +102,5 @@ This project is based on the following discussions and source codes:
        └── jm2/gspca-kinect2
            └── Kinewire
 ```
+
+[^1]: Xbox One Kinect, sold from 2013 to 2017.
