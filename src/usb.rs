@@ -430,8 +430,8 @@ impl KinectDevice {
 
     /// Start the depth stream on endpoint 0x84 (isochronous).
     pub async fn start_depth(&mut self) -> Result<()> {
-        self.send_cmd(KCMD_START_DEPTH, &[], 0).await?;
         Ok(())
+        // self.send_cmd(KCMD_START_DEPTH, &[], 0).await?;
     }
 
     /// Stop the depth stream.

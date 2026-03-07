@@ -5,11 +5,11 @@ on:
   pull_request:
     paths:
       - "**/audit.yml"
-      - "**/Cargo.{lock,toml}"
+      - "**/Cargo.lock"
   push:
     paths:
       - "**/audit.yml"
-      - "**/Cargo.{lock,toml}"
+      - "**/Cargo.lock"
   schedule:
     - cron: "0 0 1,15 * *"
   workflow_dispatch:
@@ -21,16 +21,16 @@ concurrency:
 jobs:
   audit-rust:
     name: Audit with RustSec
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     permissions:
-      issues: read
+      issues: write
       checks: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
 
       - name: "Install cargo-audit"
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@4a136ceac97fe29b942ff3b6c749a46c7950d853
         with:
           tool: "cargo-audit@0.22.1"
 

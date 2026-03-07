@@ -2,9 +2,9 @@
 
 <img height="128" src="icon.svg" alt="app-icon" align="right" />
 
-Kinewire is a user-space daemon to use the Kinect 2* as a webcam on Linux via PipeWire.
+Kinewire is a user-space daemon to use the Kinect 2 as a webcam on Linux via PipeWire.
 
-*Xbox One Kinect, sold from 2013 to 2017
+> Kinect 2 is the Xbox One Kinect, sold from 2013 to 2017. It can be used on a PC with the Kinect Adapter or via a hardware mod.
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/lincolnthalles/kinewire)
 
@@ -76,6 +76,7 @@ After cloning this repository, you can build and install directly from source us
 ```bash
 just install
 ```
+> This recipe will build the project before installing.
 
 > [!TIP]
 > Tweak the recipes in the `justfile` if you are using a distro without systemd.
