@@ -28,6 +28,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          token: "${{ secrets.GITHUB_TOKEN }}"
 
       - name: "Install cargo-audit"
         uses: taiki-e/install-action@4a136ceac97fe29b942ff3b6c749a46c7950d853
