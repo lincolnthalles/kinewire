@@ -20,8 +20,10 @@ concurrency:
 env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   GLIBC_VERSION: NOT_SET
-  RUST_BACKTRACE: full
-  CARGO_INCREMENTAL: 1
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  RUSTUP_MAX_RETRIES: 10
+  RUST_BACKTRACE: short
   APT_PKGS: >-
     pkg-config
     libclang-dev
@@ -30,24 +32,39 @@ env:
 
 jobs:
   fmt:
-    name: Check Rust code formatting
-    runs-on: ubuntu-latest
-    continue-on-error: true
+    name: Check formatting with dprint
+    runs-on: ubuntu-slim
     steps:
-      - name: Checkout repository
+      - name: Ensure LF line endings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup rustfmt
+        uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
+          toolchain: stable
           components: rustfmt
 
-      - name: Run rustfmt
-        run: cargo fmt --all -- --check
+      - name: Install dprint
+        uses: taiki-e/install-action@v2
+        with:
+          tool: dprint/dprint@0.52.0
+
+      - name: Cache dprint plugins
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/dprint
+          key: cache-dprint-${{ hashFiles('**/.dprint.jsonc') }}
+
+      - run: dprint check
 
   machete:
     name: Check for unused dependencies
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     continue-on-error: true
     steps:
       - name: Checkout repository
@@ -59,19 +76,15 @@ jobs:
       - name: Install cargo-machete
         uses: taiki-e/install-action@v2
         with:
-          tool: "cargo-machete@0.9.1"
+          tool: cargo-machete@0.9.1
 
       - name: Run cargo-machete
         run: cargo machete
 
   lint-and-test:
     name: Lint Rust and run tests
-    permissions:
-      actions: read
-      contents: read
-      security-events: write
 
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -101,6 +114,9 @@ jobs:
         with:
           prefix-key: cargo
           key: ${{ env.GLIBC_VERSION }}
+
+      - name: Compile
+        run: cargo test --no-run --locked
 
       # Clippy with SARIF output
       - if: ${{ github.event_name == 'pull_request' }}

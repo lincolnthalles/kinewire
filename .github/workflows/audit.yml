@@ -18,18 +18,27 @@ concurrency:
   cancel-in-progress: true
   group: ${{ github.workflow }}-${{ github.ref }}
 
+env:
+  # Disable incremental compilation.
+  #
+  # See: https://matklad.github.io/2021/09/04/fast-rust-builds.html#ci-workflow
+  CARGO_INCREMENTAL: 0
+  # Reduce flaky CI failures from transient network timeouts or other issues.
+  CARGO_NET_RETRY: 10
+  RUSTUP_MAX_RETRIES: 10
+  # Don't emit giant backtraces in the CI logs.
+  RUST_BACKTRACE: short
+
 jobs:
   audit-rust:
     name: Audit with RustSec
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-latest
     permissions:
       issues: write
       checks: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
-        with:
-          token: "${{ secrets.GITHUB_TOKEN }}"
 
       - name: "Install cargo-audit"
         uses: taiki-e/install-action@4a136ceac97fe29b942ff3b6c749a46c7950d853
