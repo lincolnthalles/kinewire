@@ -52,7 +52,7 @@ jobs:
       - name: Install dprint
         uses: taiki-e/install-action@v2
         with:
-          tool: dprint/dprint@0.52.0
+          tool: dprint@0.52.0
 
       - name: Cache dprint plugins
         uses: actions/cache@v5
