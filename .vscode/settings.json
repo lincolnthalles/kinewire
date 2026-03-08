@@ -1,12 +1,31 @@
 {
-  "files.associations": {
-    "*.h": "c",
+  "[github-actions-workflow]": {
+    "editor.defaultFormatter": "dprint.dprint"
+  },
+  "[json]": {
+    "editor.defaultFormatter": "dprint.dprint"
+  },
+  "[jsonc]": {
+    "editor.defaultFormatter": "dprint.dprint"
+  },
+  "[markdown]": {
+    "editor.defaultFormatter": "dprint.dprint"
+  },
+  "[rust]": {
+    "editor.defaultFormatter": "dprint.dprint"
+  },
+  "[toml]": {
+    "editor.defaultFormatter": "dprint.dprint"
+  },
+  "[yaml]": {
+    "editor.defaultFormatter": "dprint.dprint"
   },
   "search.exclude": {
-    "**/build/**": true,
+    "**/openspec/**": true,
     "**/target/**": true
   },
   "editor.formatOnSave": true,
+  "editor.defaultFormatter": "dprint.dprint",
   "evenBetterToml.formatter.allowedBlankLines": 2,
   "evenBetterToml.formatter.columnWidth": 96,
   "evenBetterToml.formatter.crlf": false,
@@ -33,5 +52,5 @@
   },
   "rust-analyzer.checkOnSave": true,
   "rust-analyzer.check.allTargets": false,
-  "rust-analyzer.check.command": "clippy",
+  "rust-analyzer.check.command": "clippy"
 }

@@ -44,7 +44,7 @@ uninstall:
 
 # Format code
 fmt:
-    cargo fmt --all
+    dprint fmt
 
 # Lint Rust code with cargo fmt and clippy')]
 lint:

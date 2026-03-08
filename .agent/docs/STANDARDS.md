@@ -75,7 +75,7 @@ This document defines the standards AI agents must enforce in Rust codebases. Ke
 
 ## Comments & Documentation
 
-- **The "Why", not the "What"**: Comments must explain *intent* and *reasons*. Code explains *what* is happening.
+- **The "Why", not the "What"**: Comments must explain _intent_ and _reasons_. Code explains _what_ is happening.
 - **No LLM Monologue**: Do not leave thoughts, plans, or "Here is the code" comments in the file.
 - **Structure**: Inline comments only for complex/non-obvious logic.
 
@@ -85,5 +85,6 @@ This document defines the standards AI agents must enforce in Rust codebases. Ke
 - Do not proactively commit.
 
 ---
+
 Follow these standards unless a human instruction explicitly overrides them, and if this happens, warn the human pair
 that an override has occurred, pinpointing it.

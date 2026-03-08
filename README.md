@@ -25,7 +25,7 @@ Kinewire is a user-space daemon to use the Kinect 2 as a webcam on Linux via Pip
 1. Install Kinewire
 2. Start the service for your user
 
-> [!IMPORTANT]  
+> [!IMPORTANT]\
 > As PipeWire video capture is relatively new, many applications still don't support it as of Feb 2026.
 >
 > To overcome this, use OBS Studio to capture the Kinect video and share it with other applications via its virtual camera feature, which relies on V4L2.
@@ -76,6 +76,7 @@ After cloning this repository, you can build and install directly from source us
 ```bash
 just install
 ```
+
 > This recipe will build the project before installing.
 
 > [!TIP]
