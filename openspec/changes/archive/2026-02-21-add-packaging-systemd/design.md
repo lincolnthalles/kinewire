@@ -60,7 +60,7 @@ This change introduces native Linux packaging (deb/rpm) with systemd integration
 
 **Alternatives considered:**
 
-- `systemctl --global enable`: This would enable the service for all users on their next login (adding symlinks to `/etc/systemd/user/...`). Currently rejected because it requires admin intent to run the daemon for *everyone*, rather than just the user who needs it, but it is a viable standard alternative if we prefer "install = enabled for all".
+- `systemctl --global enable`: This would enable the service for all users on their next login (adding symlinks to `/etc/systemd/user/...`). Currently rejected because it requires admin intent to run the daemon for _everyone_, rather than just the user who needs it, but it is a viable standard alternative if we prefer "install = enabled for all".
 
 ### D3: udev rules strategy
 
@@ -109,12 +109,12 @@ This change introduces native Linux packaging (deb/rpm) with systemd integration
 
 ## Risks / Trade-offs
 
-| Risk | Mitigation |
-|------|------------|
-| User forgets to enable service | README shows clear one-time command; postinst prints reminder |
-| udev rules conflict with other Kinect drivers | Rules are specific to VID/PID; document uninstall steps |
-| Package paths differ across distros | Standard paths (`/usr/bin`, `/usr/lib/udev`, `/usr/lib/systemd/user`) work on all target distros |
-| Rust toolchain changes break CI | Pin to `dtolnay/rust-toolchain@stable` which is well-maintained |
+| Risk                                          | Mitigation                                                                                       |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| User forgets to enable service                | README shows clear one-time command; postinst prints reminder                                    |
+| udev rules conflict with other Kinect drivers | Rules are specific to VID/PID; document uninstall steps                                          |
+| Package paths differ across distros           | Standard paths (`/usr/bin`, `/usr/lib/udev`, `/usr/lib/systemd/user`) work on all target distros |
+| Rust toolchain changes break CI               | Pin to `dtolnay/rust-toolchain@stable` which is well-maintained                                  |
 
 ## Migration Plan
 

@@ -3,6 +3,7 @@
 Kinewire currently saves the first valid frame to `/tmp/kinect2_first_frame.jpeg` as debug code in `process_color_frame()`. This change converts it into a proper CLI feature with user-specified destination and explicit capture mode.
 
 Current state:
+
 - CLI parsing uses `pico_args` for `--version`/`-v` flags
 - Frames are validated by parser (corrupt frames dropped)
 - Debug save happens on first frame only, unconditionally
@@ -10,6 +11,7 @@ Current state:
 ## Goals / Non-Goals
 
 **Goals:**
+
 - Add `--capture=<path>` flag for single-frame capture mode
 - Exit after successful capture (non-daemon mode)
 - Provide clear success/error feedback
@@ -17,6 +19,7 @@ Current state:
 - Require explicit opt-in (`--overwrite`) to replace existing files
 
 **Non-Goals:**
+
 - Multi-frame capture or continuous recording
 - Integration with PipeWire in capture mode
 - Advanced error recovery or retry logic
@@ -24,11 +27,13 @@ Current state:
 ## Decisions
 
 ### CLI Parsing Approach
+
 Use `pico_args` to parse `--capture=<path>` before any initialization, similar to `--version` handling.
 
 **Rationale**: Keeps CLI handling simple and consistent with existing pattern. No need for more complex argument parsers.
 
 ### Execution Flow in Capture Mode
+
 1. Parse `--capture` flag
 2. Initialize USB device only (no PipeWire)
 3. Start color stream
@@ -49,11 +54,11 @@ Use `pico_args` to parse `--capture=<path>` before any initialization, similar t
 
 ## Risks / Trade-offs
 
-| Risk | Mitigation |
-|------|------------|
-| Device not connected | Propagate error with clear message |
-| Invalid file path | Let filesystem errors surface naturally |
-| Timeout waiting for frame | Add configurable timeout with default |
+| Risk                      | Mitigation                              |
+| ------------------------- | --------------------------------------- |
+| Device not connected      | Propagate error with clear message      |
+| Invalid file path         | Let filesystem errors surface naturally |
+| Timeout waiting for frame | Add configurable timeout with default   |
 
 ## Migration Plan
 

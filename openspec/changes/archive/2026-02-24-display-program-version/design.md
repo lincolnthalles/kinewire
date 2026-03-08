@@ -5,11 +5,13 @@ Kinewire currently has no CLI argument handling. The daemon starts immediately o
 ## Goals / Non-Goals
 
 **Goals:**
+
 - Add lightweight CLI argument parsing for version flags
 - Output version in format: `kinewire <version> (<git-hash>)`
 - Exit cleanly without starting the daemon when version flag is present
 
 **Non-Goals:**
+
 - Adding other CLI commands or flags (future work)
 - Configuring logging or other runtime options via CLI
 - Changing existing daemon behavior
@@ -19,6 +21,7 @@ Kinewire currently has no CLI argument handling. The daemon starts immediately o
 ### Use `pico-args` for argument parsing
 
 **Rationale**: Minimal overhead, zero dependencies, sufficient for simple flag detection. Alternatives:
+
 - `clap`: Overkill for single-flag use case, adds significant compile time
 - `std::env::args`: Manual parsing, error-prone for future extensibility
 

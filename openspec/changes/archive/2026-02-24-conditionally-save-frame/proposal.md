@@ -12,9 +12,11 @@ The current codebase contains debug code that saves the first frame to `/tmp/kin
 ## Capabilities
 
 ### New Capabilities
+
 - `frame-capture`: Single-frame capture mode with user-specified destination path that optionally overwrites existing files
 
 ### Modified Capabilities
+
 - None.
 
 ## Impact

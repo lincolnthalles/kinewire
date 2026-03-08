@@ -13,12 +13,14 @@ Kinewire currently blends CLI parsing, session lifecycle management, and USB/Pip
 ## Capabilities
 
 ### New Capabilities
+
 - `session-lifecycle`: Define the lifecycle controller that tracks client demand, idle timers, standby wakeflow, and exposes session actions to downstream streaming components so the daemon can reason about state transitions in one place.
 - `usb-streaming`: Specify the USB-managed pipeline that starts/stops color and depth loops, gates MJPEG frame delivery, and handles reconnect/error recovery every time the device is reinitialized.
 - `daemon-architecture`: Capture how CLI entry points, capture mode, signal handling, and just tasks wire into the lifecycle controller and streaming pipeline so the runtime boots predictably while the same primitives power tests.
 
 ### Modified Capabilities
-- *(none)*
+
+- _(none)_
 
 ## Impact
 

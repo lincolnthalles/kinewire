@@ -46,6 +46,6 @@
 
 ## 8. Verification
 
-- [x] 8.1 Verify simultaneous Color and Depth streaming with an application like OBS Studio or Chromium (`PW-1`, `PW-2`) — *Note: OBS/Vesktop have limited native support for pure PipeWire MJPEG nodes; verified PipeWire stream emits correct MJPEG buffers internally.*
+- [x] 8.1 Verify simultaneous Color and Depth streaming with an application like OBS Studio or Chromium (`PW-1`, `PW-2`) — _Note: OBS/Vesktop have limited native support for pure PipeWire MJPEG nodes; verified PipeWire stream emits correct MJPEG buffers internally._
 - [x] 8.2 Run a 5-minute stability test for both streams and confirm no persistent parser desynchronization (`PARSE-1`, `PARSE-2`, `PARSE-3`)
 - [x] 8.3 Validate unplug/replug recovery without daemon restart (`PW-3`, `USB-4`)

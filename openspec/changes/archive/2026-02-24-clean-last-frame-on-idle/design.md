@@ -7,11 +7,13 @@ Currently, `main.rs` manages idle state transitions via `SessionAction::EnterSta
 ## Goals / Non-Goals
 
 **Goals:**
+
 - Clear `last_frame` buffer when daemon enters standby
 - Preserve tearing fix during active streaming
 - New clients see black frame initially, not stale frame
 
 **Non-Goals:**
+
 - Changing the tearing recovery mechanism
 - Adding new CLI flags or configuration
 - Modifying USB/Parser layers
@@ -21,6 +23,7 @@ Currently, `main.rs` manages idle state transitions via `SessionAction::EnterSta
 ### Add `clear_frame_buffer()` method to ColorSource
 
 **Rationale**: The `last_frame` lives in `UserData` inside the PipeWire thread. We need a thread-safe way to signal the PipeWire thread to clear it. Alternatives:
+
 - Shared mutex on `last_frame`: Adds contention on every frame decode
 - Channel message: Overkill for a one-way signal
 - Atomic flag checked in process callback: Simple, minimal overhead

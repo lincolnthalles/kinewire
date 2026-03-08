@@ -5,11 +5,13 @@
 ## Goals / Non-Goals
 
 **Goals:**
+
 - Split lifecycle orchestration, USB streaming, and PipeWire delivery into focused modules so each has a single responsibility and Hourglass-shaped APIs.
 - Keep the hottest loop (frame decoding → PipeWire handoff) performant by minimizing memory copies, avoiding unnecessary locking, and keeping async boundaries explicit.
 - Preserve the existing CLI experience, tracing surface, and runtime behavior while enabling future tests and features to reuse the same primitives.
 
 **Non-Goals:**
+
 - Rewriting the protocol, USB parser, or PipeWire negotiation logic beyond what is required to plug into the new modules.
 - Introducing new dependencies or major runtime knobs without measurement-backed justification.
 

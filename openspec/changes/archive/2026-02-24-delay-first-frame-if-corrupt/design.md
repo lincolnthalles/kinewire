@@ -5,11 +5,13 @@ Kinect startup/wake can produce a few corrupted JPEG frames before the stream st
 ## Goals / Non-Goals
 
 **Goals:**
+
 - Ensure first visible frame after startup or wake is based on a valid decode.
 - Keep existing in-stream tearing prevention (fallback to `last_frame`) unchanged.
 - Use low-overhead synchronization for cross-thread transition flags.
 
 **Non-Goals:**
+
 - Changing parser behavior or USB ingest semantics.
 - Adding retries, timeouts, or user-facing configuration for startup gating.
 - Reworking PipeWire thread architecture.
