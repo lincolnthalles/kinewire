@@ -41,7 +41,7 @@ jobs:
         uses: actions/checkout@v6
 
       - name: "Install cargo-audit"
-        uses: taiki-e/install-action@385db9cc6bf65d19775b02084a4b698eaca9a4f2
+        uses: taiki-e/install-action@a1df9120380005ebdc788c62449b841b205541dd
         with:
           tool: "cargo-audit@0.22.1"
 
