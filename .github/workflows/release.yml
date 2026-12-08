@@ -36,7 +36,7 @@ jobs:
           echo "DISTRO_VERSION=${PRETTY_NAME}" >> $GITHUB_ENV
 
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: "Disable initramfs and man-db update"
         continue-on-error: true
