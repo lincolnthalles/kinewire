@@ -44,18 +44,18 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Setup rustfmt
-        uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: stable
           components: rustfmt
 
       - name: Install dprint
-        uses: taiki-e/install-action@v2.71.0
+        uses: taiki-e/install-action@v2.90.3
         with:
           tool: dprint@0.52.0
 
       - name: Cache dprint plugins
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.cache/dprint
           key: cache-dprint-${{ hashFiles('**/.dprint.jsonc') }}
@@ -74,7 +74,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install cargo-machete
-        uses: taiki-e/install-action@v2.71.0
+        uses: taiki-e/install-action@v2.90.3
         with:
           tool: cargo-machete@0.9.1
 
@@ -102,7 +102,7 @@ jobs:
           sudo rm -f /var/lib/man-db/auto-update
 
       - name: "Install platform dependencies"
-        uses: awalsh128/cache-apt-pkgs-action@acb598e5ddbc6f68a970c5da0688d2f3a9f04d05
+        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9
         with:
           packages: "${{ env.APT_PKGS }}"
 
@@ -121,7 +121,7 @@ jobs:
       # Clippy with SARIF output
       - if: ${{ github.event_name == 'pull_request' }}
         name: "Install sarif-fmt and clippy-sarif"
-        uses: taiki-e/install-action@v2.71.0
+        uses: taiki-e/install-action@v2.90.3
         with:
           tool: "clippy-sarif@0.8.0, sarif-fmt@0.8.0"
 
@@ -134,7 +134,7 @@ jobs:
 
       - if: ${{ github.event_name == 'pull_request' }}
         name: "[PR] Upload SARIF analysis results to GitHub"
-        uses: github/codeql-action/upload-sarif@v4.39.1
+        uses: github/codeql-action/upload-sarif@v4.39.3
         continue-on-error: true
         with:
           sarif_file: ./clippy-results.sarif

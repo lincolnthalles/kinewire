@@ -45,7 +45,7 @@ jobs:
           echo -e 'update_initramfs=no\nbackup_initramfs=no' | sudo tee /etc/initramfs-tools/update-initramfs.conf
           sudo rm -f /var/lib/man-db/auto-update
       - name: "Install platform dependencies"
-        uses: awalsh128/cache-apt-pkgs-action@acb598e5ddbc6f68a970c5da0688d2f3a9f04d05
+        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9
         with:
           packages: "${{ env.APT_PKGS }}"
 
@@ -59,7 +59,7 @@ jobs:
           key: ${{ env.GLIBC_VERSION }}
 
       - name: Install cargo-deb and cargo-generate-rpm
-        uses: taiki-e/install-action@v2.71.0
+        uses: taiki-e/install-action@v2.90.3
         with:
           tool: cargo-deb,cargo-generate-rpm
 
