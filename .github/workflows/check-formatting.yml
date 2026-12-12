@@ -70,7 +70,7 @@ jobs:
       # The dprint exec plugin shells out to `just` for the justfile, which
       # the hosted runners do not provide; a cold plugin cache would fail.
       - name: Install just
-        uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b
+        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -80,7 +80,7 @@ jobs:
       # platform matching downloads the Android build on Linux x64 runners,
       # which then fails to execute (missing /system/bin/linker64).
       - name: Install dprint
-        uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b
+        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
