@@ -2,30 +2,29 @@
   "$schema": "https://plugins.dprint.dev/dprint/dprint-plugin-json/latest/schema.json",
   "excludes": [
     "**/*.lock",
-    "**/.git/*",
-    "**/target/*",
-    "**/.zed/settings.json"
+    "**/target/*"
   ],
   "includes": [
     "**/*.{json,jsonc}",
     "**/*.{md}",
     "**/*.{rs}",
     "**/*.{toml}",
-    "**/*.{yml,yaml}"
+    "**/*.{yml,yaml}",
+    "**/justfile"
   ],
   "lineWidth": 96,
   "indentWidth": 4,
   "plugins": [
     // https://github.com/dprint/dprint-plugin-exec/releases
-    "https://plugins.dprint.dev/exec-0.6.0.json@a054130d458f124f9b5c91484833828950723a5af3f8ff2bd1523bd47b83b364",
+    "npm:@dprint/exec@0.9.1/plugin.json@3d65dde97cc4ed73616d0d9c7c446cd2679e7064ff8c128b6a59cdb1a6d09863",
     // https://github.com/dprint/dprint-plugin-json/releases
-    "https://plugins.dprint.dev/json-0.21.1.wasm@09eb556cb5e581972b06ceb2c4536a90ae032b84d384beea8837c99188454cdf",
+    "npm:@dprint/json@0.28.3@85421bfb013d2cc571e8c8025d614d5655783c5864c2f57d451cec3ed51fb402",
     // https://github.com/dprint/dprint-plugin-markdown/releases
-    "https://plugins.dprint.dev/markdown-0.21.1.wasm@064467750514c9ce5192b375582d762ec64cb3ba99673413fa86645d50406279",
+    "npm:@dprint/markdown@0.31.1@a7b9aa60d1bfbe0e565c4db70b896cb769a0bd4814969c4b762570e1c2a0bd5c",
     // https://github.com/g-plane/pretty_yaml/releases
-    "https://plugins.dprint.dev/g-plane/pretty_yaml-v0.6.0.wasm@40a2fdda7040317eb1b23520f3a00769a5571eedb049c4ca9175c1b9eeba01ae",
+    "npm:dprint-plugin-yaml@0.6.0@aee3873f443c9f749521ea171cd38ed381491123aa4530684dd0d6e3deb6727b",
     // https://github.com/dprint/dprint-plugin-toml/releases
-    "https://plugins.dprint.dev/toml-0.7.0.wasm@0126c8112691542d30b52a639076ecc83e07bace877638cee7c6915fd36b8629"
+    "npm:@dprint/toml@0.11.3@0b2a3a138bd23728e338c759e1c0e0b11f8920579eedd9883ea433e9376103ac"
   ],
   "json": {
     "associations": ["**/*.{json,jsonc}"],
@@ -37,6 +36,11 @@
   },
   "exec": {
     "commands": [
+      {
+        "command": "just --dump --justfile {{file_path}}",
+        "stdin": false,
+        "fileNames": "justfile"
+      },
       {
         "command": "rustfmt --files-with-diff --config-path .rustfmt.toml",
         "exts": ["rs"]
