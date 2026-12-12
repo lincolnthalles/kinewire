@@ -1,15 +1,25 @@
-!.agent/**
-!.opencode/**
-!openspec/**
-
-
-legacy_dkms/
-libfreenect2/
+### Project-specific ###
+.dprint
+.env
+.secret
+*.gz
+tmp
+openspec/changes/
 pipewire/
-target/
 ref/
 
 perf.data*
+
+### Rust ###
+**/target/**
+*.pdb
+
+# Agent-related
+!.agents/**
+!.github
+!.github/**/*
+!.ignore
+node_modules
 
 ### JetBrains ###
 .idea/*
@@ -22,4 +32,4 @@ perf.data*
 !.vscode/settings.json
 
 ### Zed
-.zed
+!.zed/settings.json

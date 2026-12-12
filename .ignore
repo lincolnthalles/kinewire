@@ -1,0 +1,9 @@
+# For ripgrep.
+# Test with:
+#   rg --files | grep -c "^.github/workflows/**"
+!.agents/
+!.github/
+!.env.*
+!openspec/
+
+!ref/
