@@ -20,12 +20,9 @@
   "[yaml]": {
     "editor.defaultFormatter": "dprint.dprint"
   },
-  "search.exclude": {
-    "**/openspec/**": true,
-    "**/target/**": true
-  },
   "editor.formatOnSave": true,
   "editor.defaultFormatter": "dprint.dprint",
+  "editor.wordBasedSuggestions": "off",
   "evenBetterToml.formatter.allowedBlankLines": 2,
   "evenBetterToml.formatter.columnWidth": 96,
   "evenBetterToml.formatter.crlf": false,
@@ -46,11 +43,16 @@
     }
   ],
   "markdownlint.config": {
+    "MD013": false,
     "MD028": false,
     "MD033": false,
     "MD041": false
   },
   "rust-analyzer.checkOnSave": true,
   "rust-analyzer.check.allTargets": false,
-  "rust-analyzer.check.command": "clippy"
+  "rust-analyzer.check.command": "clippy",
+  "search.exclude": {
+    "**/openspec/changes/archive/**": true,
+    "**/target/**": true
+  }
 }
