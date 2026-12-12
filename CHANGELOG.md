@@ -28,5 +28,5 @@ Security: in case of vulnerabilities.
 
 <!-- next-url -->
 
-[Unreleased]: https://github.com/memospot/memospot/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/lincolnthalles/kinewire/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/lincolnthalles/kinewire/releases/tag/v1.0.0
