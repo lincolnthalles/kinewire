@@ -101,16 +101,6 @@ Check the service logs:
 journalctl --user -u kinewire -f
 ```
 
-## Responsible AI Usage
-
-<a href="https://daiu.org/1.0/ag-major" style="text-decoration:none; color:inherit; margin-bottom: 1em; display: block;">
-  <img
-    src="https://daiu.org/badge-chooser/img/daiu-ag-major.svg"
-    alt="DAIU badge - AG · Major"
-    style="height:32px; vertical-align:middle; margin-right:0.5rem;"
-  />
-</a>
-
 ## Project Status
 
 This project is feature-complete.
