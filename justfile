@@ -46,6 +46,9 @@ uninstall:
 fmt:
     dprint fmt
 
+fmt-check:
+    dprint check
+
 # Lint Rust code with cargo fmt and clippy')]
 lint:
     cargo fmt --all --check
@@ -55,8 +58,18 @@ lint:
 test:
     cargo test --all-features --workspace --locked
 
-# Full validation (format check, lint, test, build)
-validate: lint test build
+# Full validation (format check, lint, test)
+validate: fmt-check lint test
+
+[no-exit-message]
+[script('bash')]
+gate:
+    if just validate >/dev/null 2>&1; then
+        echo "[OK] All validations passed."
+    else
+        echo "[ERROR] Run 'just validate' for more details." >&2
+        exit 1
+    fi
 
 # Clean project artifacts. Use --deep or -d to clean cargo cache as well.
 clean deep='':
