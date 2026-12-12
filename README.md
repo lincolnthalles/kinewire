@@ -25,7 +25,7 @@ Kinewire is a user-space daemon to use the Kinect 2 as a webcam on Linux via Pip
 1. Install Kinewire
 2. Start the service for your user
 
-> [!IMPORTANT]\
+> [!IMPORTANT]
 > As PipeWire video capture is relatively new, many applications still don't support it as of Feb 2026.
 >
 > To overcome this, use OBS Studio to capture the Kinect video and share it with other applications via its virtual camera feature, which relies on V4L2.
@@ -71,6 +71,11 @@ sudo dnf install ./kinewire-*.rpm
 
 After cloning this repository, you can build and install directly from source using [`just`](https://just.systems). Make sure [rust](https://rustup.rs) is installed.
 
+> Make sure pipewire dependencies are installed on your system:
+>
+> Fedora/RHEL: `sudo dnf install pipewire-devel clang-devel`
+> Debian/Ubuntu: `sudo apt install libpipewire-0.3-dev libclang-dev`
+
 #### Install
 
 ```bash
@@ -96,7 +101,7 @@ Check the service logs:
 journalctl --user -u kinewire -f
 ```
 
-## AI Usage Disclosure
+## Responsible AI Usage
 
 <a href="https://daiu.org/1.0/ag-major" style="text-decoration:none; color:inherit; margin-bottom: 1em; display: block;">
   <img
@@ -106,21 +111,13 @@ journalctl --user -u kinewire -f
   />
 </a>
 
-While it may not look like it due to strong guardrails and human curation, most of this project's code was AI-generated. It allowed this project to reach a production-ready status in a few days.
-
-Models involved:
-
-- Gemini 3 Pro / Gemini 3.1 Pro: heavy lifting
-- Claude Opus 4.5 / Claude Opus 4.6 and GPT-5.3 Codex: review and unblocking
-
-> [!CAUTION]
-> Purely AI-Automated Pull Requests are not welcome.
-
 ## Project Status
 
-This project is feature-complete, though there is room for improvement and some fluff.
+This project is feature-complete.
 
 The main goal was to use the Kinect 2 as a webcam on Linux without having to fix kernel modules that break from time to time with system updates, and also to remove the overhead of running ffmpeg nonstop.
+
+There is room for improvement, like supporting the IR camera (requires [nusb supporting isochronous transfers](https://github.com/kevinmehall/nusb/issues?q=isochronous%20transfers)) and making it work with camera apps, but those are low-priority.
 
 ## Acknowledgements
 

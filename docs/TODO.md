@@ -1,6 +1,6 @@
-- make it work with Cheese
+- make it work with Cheese and other camera apps.
 - allow toggling infrared array
 - support IR camera:
-  - nusb doesn't support isochronous transfers.
+  - nusb doesn't support isochronous transfers:
     - Try this patch https://github.com/FreddyFunk/nusb/tree/feature/implement-isochronous-transfers-for-linux
     - Or resort to rusb
