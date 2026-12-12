@@ -76,12 +76,15 @@ jobs:
         with:
           tool: just@1.59.0
 
+      # taiki-e selects the exact per-platform asset; jaxxstorm's fuzzy
+      # platform matching downloads the Android build on Linux x64 runners,
+      # which then fails to execute (missing /system/bin/linker64).
       - name: Install dprint
-        uses: jaxxstorm/action-install-gh-release@b82b2052fdf822192f2119b7e289a6f63e668bc8
+        uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          repo: dprint/dprint
-          tag: 0.65.0
-          cache: enable
+          tool: dprint@0.65.0
 
       # The key must cover every input the exec plugin shells out to
       # (rustfmt via .rustfmt.toml, just, dprint itself), or a config-only
