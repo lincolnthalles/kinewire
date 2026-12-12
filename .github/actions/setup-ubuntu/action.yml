@@ -1,0 +1,32 @@
+name: "Setup Ubuntu for PipeWire builds"
+description: "Installs the system dependencies needed to build Kinewire with cached apt packages."
+runs:
+  using: "composite"
+  steps:
+    # Best-effort: runners without initramfs-tools/man-db must not fail here.
+    - name: Disable initramfs and man-db update
+      shell: bash
+      continue-on-error: true
+      run: |
+        sudo mkdir -p /etc/initramfs-tools/
+        echo -e 'update_initramfs=no\nbackup_initramfs=no' | sudo tee /etc/initramfs-tools/update-initramfs.conf
+        sudo rm -f /var/lib/man-db/auto-update
+
+    # Scope the apt cache to the Ubuntu version: this action runs on both
+    # ubuntu-latest and ubuntu-24.04, whose cached .deb files must not mix.
+    - name: Set apt cache version from distro version
+      id: distro
+      shell: bash
+      run: |
+        version_id="$(sed -n 's/^VERSION_ID=//p' /etc/os-release | tr -d '"')"
+        echo "version=${version_id}" >> "$GITHUB_OUTPUT"
+
+    - name: Install platform dependencies
+      uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9
+      with:
+        version: ${{ steps.distro.outputs.version }}
+        packages: >-
+          pkg-config
+          libclang-dev
+          libpipewire-0.3-dev
+          libspa-0.2-dev

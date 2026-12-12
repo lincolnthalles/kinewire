@@ -1,0 +1,80 @@
+name: Audit (RustSec)
+
+on:
+  merge_group:
+  pull_request:
+    paths:
+      - "**/audit-rust.yml"
+      - "**/Cargo.lock"
+  push:
+    branches: ["main"]
+    paths:
+      - "**/audit-rust.yml"
+      - "**/Cargo.lock"
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+concurrency:
+  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  audit-rust:
+    name: Audit with RustSec
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: audit
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: "Install cargo-audit"
+        uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b
+        with:
+          tool: "cargo-audit@0.22.2"
+
+      - name: Run cargo audit (SARIF)
+        shell: bash
+        run: |
+          # Report-only: findings must not fail the job. Fail only when
+          # analysis itself fails to produce a SARIF report.
+          set +o pipefail
+          cargo audit --format sarif | tee audit-rust.sarif
+          audit_exit="${PIPESTATUS[0]}"
+          if [ ! -s audit-rust.sarif ]; then
+            echo "::error::cargo audit failed to produce SARIF report (exit ${audit_exit})"
+            exit 1
+          fi
+          if [ "${audit_exit}" -ne 0 ] && [ "${audit_exit}" -ne 1 ]; then
+            echo "::error::cargo audit failed to analyze (exit ${audit_exit})"
+            exit 1
+          fi
+
+      # Fork and Dependabot PRs get a read-only token and cannot upload
+      # SARIF; skip there instead of failing the job (see check-rust.yml).
+      - name: Upload to code-scanning
+        if: >-
+          !cancelled() &&
+          (github.event_name != 'pull_request' ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+          github.actor != 'dependabot[bot]' &&
+          github.event.pull_request.user.login != 'dependabot[bot]'))
+        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        with:
+          sarif_file: audit-rust.sarif
+          category: cargo-audit
+          wait-for-processing: true
