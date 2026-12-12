@@ -2,18 +2,19 @@ name: Audit (CodeQL)
 
 on:
   merge_group:
-  push:
-    paths:
-      - "**/audit-codeql.yml"
-      - "**/Cargo.lock"
-      - "**/*.rs"
-      - "**/workflows/*.yml"
   pull_request:
     paths:
-      - "**/audit-codeql.yml"
+      - "**/workflows/*.yml"
+      - ".github/actions/**"
       - "**/Cargo.lock"
       - "**/*.rs"
+  push:
+    branches: ["main"]
+    paths:
       - "**/workflows/*.yml"
+      - ".github/actions/**"
+      - "**/Cargo.lock"
+      - "**/*.rs"
   schedule:
     - cron: "0 9 */15 * *" # 9 AM, every 15 days
   workflow_dispatch:
@@ -22,10 +23,14 @@ concurrency:
   cancel-in-progress: true
   group: ${{ github.workflow }}-${{ github.ref }}
 
+permissions:
+  contents: read
+
 jobs:
   analyze:
     name: Analyze with CodeQL
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     permissions:
       actions: read
       contents: read
@@ -39,16 +44,29 @@ jobs:
           - rust
 
     steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: audit
+
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Rust autobuild compiles the crate, which needs the PipeWire
+      # development headers and libclang that the runners do not provide.
+      - if: ${{ matrix.language == 'rust' }}
+        name: "[Linux] Setup Ubuntu for PipeWire builds"
+        uses: $/.github/actions/setup-ubuntu
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4.39.1
+        uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
-          languages: "${{matrix.language}}"
+          languages: "${{ matrix.language }}"
 
       - name: Autobuild
-        uses: github/codeql-action/autobuild@v4.39.1
+        uses: github/codeql-action/autobuild@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v4.39.1
+        uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1

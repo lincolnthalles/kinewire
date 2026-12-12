@@ -1,0 +1,104 @@
+name: Build (Release)
+on:
+  push:
+    tags-ignore:
+      - "v*.*.*-*"
+  workflow_dispatch:
+
+concurrency:
+  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+  DISTRO_VERSION: NOT_SET
+  GLIBC_VERSION: NOT_SET
+  RUST_BACKTRACE: short
+
+permissions:
+  contents: read
+
+jobs:
+  publish-release:
+    name: Publish
+    permissions: { contents: write }
+    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: audit
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The release step publishes against the tag ref; fail fast instead of
+      # building everything only to fail (or mistag) at the upload step.
+      - name: Require a tag ref for manual dispatch
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref_type != 'tag' }}
+        shell: bash
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          echo "::error::Manual dispatch must target a tag ref; '${REF_NAME}' is not a tag."
+          exit 1
+
+      - name: "Set env vars"
+        shell: bash
+        run: |
+          {
+            echo "GLIBC_VERSION=$(ldd --version | head -n 1 | awk '{print $NF}')"
+            echo "DISTRO_VERSION=$(source /etc/os-release && echo "${PRETTY_NAME}")"
+          } >> "$GITHUB_ENV"
+
+      - name: "[Linux] Setup Ubuntu for PipeWire builds"
+        uses: $/.github/actions/setup-ubuntu
+
+      #> Rust
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Setup Cargo cache
+        # zizmor: ignore[cache-poisoning] save-if is false below, so this workflow never writes the cache it restores
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: cargo
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-glibc${{ env.GLIBC_VERSION }}
+          save-if: "false"
+      #/ Rust
+
+      - name: Install cargo-deb and cargo-generate-rpm
+        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tool: cargo-deb,cargo-generate-rpm
+
+      - name: Build binary
+        run: cargo build --release --locked
+
+      - name: Build Debian package
+        run: cargo deb
+
+      - name: Build RPM package
+        run: cargo generate-rpm
+
+      - name: Upload Release Assets
+        uses: softprops/action-gh-release@72f2c25fcb47643c292f7107632f7a47c1df5cd8 # v2.3.2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          make_latest: true
+          body: |
+            Built on ${{ env.DISTRO_VERSION }} (${{ runner.arch }}, GLIBC ${{ env.GLIBC_VERSION }}).
+          files: |
+            target/debian/*.deb
+            target/generate-rpm/*.rpm
+          generate_release_notes: true

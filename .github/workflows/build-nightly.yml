@@ -1,0 +1,128 @@
+name: Build (Nightly)
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+  GLIBC_VERSION: NOT_SET
+  RUST_BACKTRACE: short
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve nightly inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      should_build: ${{ steps.compute.outputs.should_build }}
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: audit
+
+      # Skip scheduled runs when a nightly artifact for the current commit
+      # already exists, so days without repository changes do not rebuild
+      # identical artifacts. Manual dispatch always builds.
+      - name: Check whether a nightly artifact already exists for this commit
+        id: compute
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! artifact_count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=kinewire-nightly-${GITHUB_SHA}&per_page=100" --jq '[.artifacts[] | select(.expired == false)] | length')"; then
+            echo "::warning::Artifact lookup failed; building nightly anyway."
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${artifact_count}" -gt 0 ]; then
+            echo "Nightly artifact for ${GITHUB_SHA} already exists; skipping build."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-nightly:
+    name: Build (Nightly)
+    needs: resolve
+    if: ${{ needs.resolve.outputs.should_build == 'true' }}
+    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: audit
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: "Set env vars"
+        shell: bash
+        run: |
+          echo "GLIBC_VERSION=$(ldd --version | head -n 1 | awk '{print $NF}')" >> "$GITHUB_ENV"
+
+      - name: "[Linux] Setup Ubuntu for PipeWire builds"
+        uses: $/.github/actions/setup-ubuntu
+
+      #> Rust
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Setup Cargo cache
+        # zizmor: ignore[cache-poisoning] save-if is false below, so this workflow never writes the cache it restores
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: cargo
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-glibc${{ env.GLIBC_VERSION }}
+          save-if: "false"
+      #/ Rust
+
+      - name: Install cargo-deb and cargo-generate-rpm
+        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tool: cargo-deb,cargo-generate-rpm
+
+      - name: Build binary
+        run: cargo build --release --locked
+
+      - name: Build Debian package
+        run: cargo deb
+
+      - name: Build RPM package
+        run: cargo generate-rpm
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kinewire-nightly-${{ github.sha }}
+          path: |
+            target/release/kinewire
+            target/debian/*.deb
+            target/generate-rpm/*.rpm
+          retention-days: 30
+          if-no-files-found: error

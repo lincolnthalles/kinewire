@@ -48,7 +48,7 @@ Governs agent-driven GitHub contributions on the user's behalf.
 ### Rust Workspace
 
 - `todo!` and `dbg!` macros fail clippy (`todo = "deny"`, `dbg_macro = "deny"` in root `Cargo.toml`); remove them before `just lint`.
-- CI fails on unused deps via `cargo machete` (`.github/workflows/ci.yml`); record exceptions in `Cargo.toml` (`[package.metadata.cargo-machete]`).
+- CI reports unused deps via `cargo machete` (`.github/workflows/check-rust.yml`, non-blocking); record exceptions in `Cargo.toml` (`[package.metadata.cargo-machete]`).
 
 Toolchain and profile values live in config; change the config, not this file.
 
