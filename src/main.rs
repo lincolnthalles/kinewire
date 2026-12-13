@@ -12,6 +12,8 @@ pub mod session;
 pub mod usb;
 
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests;
 
 #[tokio::main]
