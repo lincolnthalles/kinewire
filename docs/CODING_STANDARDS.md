@@ -74,5 +74,4 @@ Canonical coding standards for AI agents working on this codebase.
 - Ignore intentionally with `let _ =`. Allow `.ok()` for best-effort cleanup and `Option` chains.
 - Prefer method references over closures and inline format args (`format!("{var}")`).
 - Never ship `todo!` or `dbg!`. Remove them before linting.
-- Keep JPEG decoding pure Rust: use `zune-jpeg`; do not link `libjpeg-turbo` through `turbojpeg`.
 - Prefer `assert_eq!()` on entire objects, not individual fields.
