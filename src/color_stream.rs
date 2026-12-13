@@ -8,21 +8,28 @@
 use crate::calibration::Calibration;
 use crate::usb::{ColorLoop, KinectDevice};
 use anyhow::{Context, Result};
+use std::future::Future;
 
 /// Device operations a color stream needs to start and stop streaming.
 ///
 /// The production adapter wraps `KinectDevice`; tests use an in-memory fake
 /// that records call order and injects failures.
 pub trait ColorDevice: Send {
-    async fn set_video_transfer_function_state(&mut self, enabled: bool) -> Result<()>;
-    async fn set_status_led(&mut self, enabled: bool) -> Result<()>;
-    async fn stop_color(&mut self) -> Result<()>;
-    async fn stop_depth(&mut self) -> Result<()>;
-    async fn start_color(&mut self) -> Result<()>;
-    async fn set_ir_interface_enabled(&mut self, enabled: bool) -> Result<()>;
-    async fn start_depth(&mut self) -> Result<()>;
+    fn set_video_transfer_function_state(
+        &mut self,
+        enabled: bool,
+    ) -> impl Future<Output = Result<()>> + Send;
+    fn set_status_led(&mut self, enabled: bool) -> impl Future<Output = Result<()>> + Send;
+    fn stop_color(&mut self) -> impl Future<Output = Result<()>> + Send;
+    fn stop_depth(&mut self) -> impl Future<Output = Result<()>> + Send;
+    fn start_color(&mut self) -> impl Future<Output = Result<()>> + Send;
+    fn set_ir_interface_enabled(
+        &mut self,
+        enabled: bool,
+    ) -> impl Future<Output = Result<()>> + Send;
+    fn start_depth(&mut self) -> impl Future<Output = Result<()>> + Send;
     fn start_color_loop(&self) -> Result<ColorLoop>;
-    async fn read_calibration(&mut self) -> Result<Calibration>;
+    fn read_calibration(&mut self) -> impl Future<Output = Result<Calibration>> + Send;
 }
 
 /// Opens color devices for [`open_color_session`].
@@ -31,7 +38,7 @@ pub trait ColorDevice: Send {
 pub trait ColorDeviceFactory: Send + Sync {
     type Device: ColorDevice;
 
-    async fn connect(&self) -> Result<Self::Device>;
+    fn connect(&self) -> impl Future<Output = Result<Self::Device>> + Send;
 }
 
 /// A running color stream over a connected device.

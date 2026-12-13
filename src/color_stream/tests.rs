@@ -174,6 +174,13 @@ fn owned(calls: &[&str]) -> Vec<String> {
     calls.iter().map(|call| (*call).to_owned()).collect()
 }
 
+fn expect_error<T>(result: Result<T>, message: &str) -> anyhow::Error {
+    match result {
+        Err(error) => error,
+        Ok(_) => panic!("{message}"),
+    }
+}
+
 #[tokio::test]
 async fn start_runs_bringup_in_order_and_stop_runs_teardown_in_order() {
     // GIVEN
@@ -209,7 +216,7 @@ async fn start_rolls_back_completed_steps_when_a_step_fails() {
     let result = ColorStream::start(FakeColorDevice::new(Arc::clone(&state))).await;
 
     // THEN
-    let error = result.err().expect("start fails");
+    let error = expect_error(result, "start fails");
     assert!(format!("{error:#}").contains("Failed to start color stream"));
     assert_eq!(
         calls_of(&state),
@@ -289,7 +296,7 @@ async fn start_rolls_back_completed_steps_for_later_step_failures() {
         let result = ColorStream::start(FakeColorDevice::new(Arc::clone(&state))).await;
 
         // THEN
-        let error = result.err().expect("start fails");
+        let error = expect_error(result, "start fails");
         assert!(
             format!("{error:#}").contains(error_text),
             "fail_once={fail_once}: {error:#}"
@@ -315,7 +322,7 @@ async fn stop_attempts_every_step_and_returns_the_first_error() {
     let result = stream.stop().await;
 
     // THEN
-    let error = result.err().expect("stop fails");
+    let error = expect_error(result, "stop fails");
     assert!(format!("{error:#}").contains("Failed to stop color stream"));
     let mut expected = owned(&START_CALLS);
     expected.extend(owned(&STOP_CALLS));
@@ -382,7 +389,7 @@ async fn open_propagates_connect_failure() {
     let result = open_color_session(&factory).await;
 
     // THEN
-    let error = result.err().expect("open fails");
+    let error = expect_error(result, "open fails");
     assert!(format!("{error:#}").contains("Failed to connect to Kinect V2"));
     assert_eq!(calls_of(&state), owned(&["connect"]));
 }
