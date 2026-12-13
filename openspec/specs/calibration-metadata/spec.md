@@ -12,9 +12,14 @@ The daemon MUST query calibration pages from device command transport during ses
 
 #### Scenario: Initialization Calibration Read
 
-- **WHEN** a device session starts
+- **WHEN** the daemon connects to the Kinect device for a color session
 - **THEN** the daemon sends `KCMD_READ_DATA_PAGE` for color page `0x04` and depth page `0x03`
 - **AND THEN** receives fixed-size reply payloads for each page.
+
+#### Scenario: Wake Reconnect Calibration Read
+
+- **WHEN** the daemon reconnects to the Kinect device after wake
+- **THEN** the daemon reads calibration again before streaming starts
 
 ### Requirement CAL-2: Parsed Calibration Values
 

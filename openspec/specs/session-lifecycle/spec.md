@@ -32,13 +32,24 @@ The daemon SHALL use an idle timeout of 4 seconds and SHALL cancel a pending sta
 
 ### Requirement: Standby minimizes runtime work
 
-In standby the daemon SHALL stop Kinect streaming and SHALL NOT process new image data.
+In standby the daemon SHALL stop Kinect streaming, release the Kinect device, and SHALL NOT process new image data.
 
 #### Scenario: Daemon is in standby
 
 - **WHEN** standby is active
 - **THEN** Kinect streaming is stopped
+- **AND THEN** the Kinect device is released
 - **AND THEN** no frames are ingested or decoded
+
+### Requirement: Device connects lazily on client demand
+
+The daemon SHALL NOT connect to the Kinect device while no client demands frames.
+
+#### Scenario: Startup with no clients
+
+- **WHEN** the daemon starts and no PipeWire client is active
+- **THEN** the daemon does not connect to the Kinect device
+- **AND THEN** it logs `No active PipeWire clients at startup: entering standby until demand appears`
 
 ### Requirement: New client demand wakes streaming
 
@@ -47,7 +58,8 @@ The daemon SHALL leave standby and reinitialize Kinect streaming when a new Pipe
 #### Scenario: Client connects during standby
 
 - **WHEN** at least one PipeWire client becomes active during standby
-- **THEN** Kinect streaming is reinitialized
+- **THEN** the daemon reconnects to the Kinect device
+- **AND THEN** Kinect streaming is reinitialized
 - **AND THEN** frame delivery resumes without a daemon restart
 
 ### Requirement: Standby stops streams after the provider frame-buffer clear
@@ -69,13 +81,19 @@ On device disconnect or error the daemon SHALL wait a backoff of 3 seconds befor
 - **THEN** the daemon logs `Device session ended: <reason>. Retrying in <n>s…`
 - **AND THEN** it waits the backoff and retries streaming setup
 
+#### Scenario: Wake connect fails
+
+- **WHEN** reconnecting to the Kinect device after wake fails
+- **THEN** the daemon logs `Device session ended: <reason>. Retrying in <n>s…`
+- **AND THEN** it waits the backoff and retries
+
 ### Requirement: Graceful shutdown on interrupt
 
-On SIGINT the daemon SHALL stop the streaming session, release device resources, and exit, logging the shutdown.
+On SIGINT the daemon SHALL stop the color session, release device resources, and exit, logging the shutdown.
 
 #### Scenario: User presses Ctrl-C
 
 - **WHEN** the daemon receives SIGINT
 - **THEN** it logs `Ctrl-C received — shutting down after current frame…`
-- **AND THEN** it stops the streaming session and releases device resources
+- **AND THEN** it stops the color session and releases device resources
 - **AND THEN** it logs `Kinewire Stopped.` and exits

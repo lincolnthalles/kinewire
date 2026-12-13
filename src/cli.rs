@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::{usb, usb_streaming};
+use crate::color_stream::{KinectDeviceFactory, open_color_session};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const GIT_HASH: &str = match option_env!("GIT_HASH") {
@@ -84,16 +84,12 @@ pub fn validate_capture_destination(destination: &Path, overwrite: bool) -> Resu
 pub async fn run_capture_mode(destination: &Path, overwrite: bool) -> Result<()> {
     validate_capture_destination(destination, overwrite)?;
 
-    let mut kinect = usb::KinectDevice::connect().await?;
-    let mut color_loop: Option<usb::ColorLoop> = None;
+    let factory = KinectDeviceFactory;
+    let mut stream = open_color_session(&factory).await?;
 
     let capture_result: Result<()> = async {
-        color_loop = Some(usb_streaming::start_streaming(&mut kinect).await?);
-        let color_rx = color_loop
-            .as_mut()
-            .context("Color stream failed to initialize")?;
         let jpeg =
-            tokio::time::timeout(Duration::from_secs(CAPTURE_TIMEOUT_SECS), color_rx.recv())
+            tokio::time::timeout(Duration::from_secs(CAPTURE_TIMEOUT_SECS), stream.recv())
                 .await
                 .context("Timed out waiting for a valid frame")?
                 .context("Color frame channel closed before capture completed")?;
@@ -106,8 +102,17 @@ pub async fn run_capture_mode(destination: &Path, overwrite: bool) -> Result<()>
     }
     .await;
 
-    usb_streaming::stop_streaming(&mut kinect, &mut color_loop).await;
-    capture_result
+    match (capture_result, stream.stop().await) {
+        (Err(capture_error), Err(stop_error)) => {
+            eprintln!("Warning: {stop_error:#}");
+            Err(capture_error)
+        }
+        (error @ Err(_), Ok(())) => error,
+        (Ok(()), Err(stop_error)) => {
+            Err(stop_error).context("Failed to stop color stream after capture")
+        }
+        (Ok(()), Ok(())) => Ok(()),
+    }
 }
 
 /// Handle CLI args and execute the requested mode, exiting the process when done.
