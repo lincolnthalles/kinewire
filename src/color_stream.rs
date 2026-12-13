@@ -6,7 +6,8 @@
 //! stop the stream.
 
 use crate::calibration::Calibration;
-use crate::usb::{ColorLoop, KinectDevice};
+use crate::frame_delivery::ColorLoop;
+use crate::usb::KinectDevice;
 use anyhow::{Context, Result};
 use std::future::Future;
 
@@ -108,6 +109,7 @@ impl<D: ColorDevice> ColorStream<D> {
 
     pub async fn stop(mut self) -> Result<()> {
         if let Some(mut color_loop) = self.color_loop.take() {
+            tracing::info!("Color loop stopping on request");
             color_loop.stop();
         }
 

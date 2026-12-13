@@ -1,9 +1,10 @@
 use super::{ColorStream, open_color_session};
 use crate::test_support::{
-    FakeColorDevice, FakeColorDeviceFactory, START_CALLS, STOP_CALLS, calls_of, expect_error,
-    fake_state, owned,
+    FakeColorDevice, FakeColorDeviceFactory, START_CALLS, STOP_CALLS, calls_of, color_packet,
+    expect_error, fake_state, owned,
 };
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[tokio::test]
 async fn start_runs_bringup_in_order_and_stop_runs_teardown_in_order() {
@@ -12,8 +13,8 @@ async fn start_runs_bringup_in_order_and_stop_runs_teardown_in_order() {
     state
         .lock()
         .expect("fake state lock")
-        .frames
-        .push_back(vec![0xFF, 0xD8, 0xFF, 0xD9]);
+        .packets
+        .push_back(color_packet(&[0xFF, 0xD8, 0xFF, 0xD9]));
 
     // WHEN
     let mut stream = ColorStream::start(FakeColorDevice::new(Arc::clone(&state)))
@@ -133,8 +134,13 @@ async fn stop_attempts_every_step_and_returns_the_first_error() {
 
 #[tokio::test]
 async fn drop_aborts_the_loop_without_usb_teardown() {
-    // GIVEN
+    // GIVEN: a packet source parked forever, so only cancellation can end it
     let state = fake_state();
+    let source_dropped = {
+        let mut state = state.lock().expect("fake state lock");
+        state.park_source = true;
+        Arc::clone(&state.source_dropped)
+    };
     let stream = ColorStream::start(FakeColorDevice::new(Arc::clone(&state)))
         .await
         .expect("start");
@@ -142,7 +148,14 @@ async fn drop_aborts_the_loop_without_usb_teardown() {
     // WHEN
     drop(stream);
 
-    // THEN
+    // THEN: cancellation drops the parked source without USB teardown calls
+    for _ in 0..100 {
+        if source_dropped.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(source_dropped.load(Ordering::SeqCst));
     assert_eq!(calls_of(&state), owned(&START_CALLS));
 }
 

@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 /// Frame provider the session lifecycle drives.
 ///
 /// The production adapter wraps the PipeWire color source; tests use an
-/// in-memory fake that records call order. `publish_frame` is non-blocking:
-/// implementations drop the frame when the consumer is behind so fresh
-/// frames keep flowing.
+/// in-memory fake that records call order. `publish_frame` is non-blocking;
+/// when the consumer is behind, implementations drop the oldest queued
+/// frame so the newest frame keeps flowing.
 pub trait FrameProvider {
     fn has_active_clients(&self) -> bool;
     fn clear_frame_buffer(&self);

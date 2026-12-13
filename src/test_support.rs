@@ -6,12 +6,11 @@
 
 use crate::calibration::{Calibration, parse_color_param, parse_depth_param};
 use crate::color_stream::{ColorDevice, ColorDeviceFactory};
-use crate::usb::ColorLoop;
+use crate::frame_delivery::{ColorLoop, PacketSource};
 use anyhow::{Result, bail};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc;
 
 pub(crate) const START_CALLS: [&str; 6] = [
     "video_transfer_function(true)",
@@ -33,13 +32,43 @@ pub(crate) const STOP_CALLS: [&str; 4] = [
 pub(crate) struct FakeState {
     pub calls: Vec<String>,
     pub fail_once: Vec<&'static str>,
-    pub frames: VecDeque<Vec<u8>>,
+    pub packets: VecDeque<Vec<u8>>,
+    pub park_source: bool,
+    pub source_dropped: Arc<AtomicBool>,
     pub calibration_error: bool,
     pub connect_failures: usize,
-    pub hold_frame_channel: bool,
-    pub live_frame_tx: Option<mpsc::Sender<Vec<u8>>>,
     pub demand_polls: u64,
     pub shutdown_on_stop: Option<Arc<AtomicBool>>,
+}
+
+/// Feeds fake color USB packets into the real ingest loop.
+struct FakePacketSource {
+    packets: VecDeque<Vec<u8>>,
+    park: bool,
+    dropped: Arc<AtomicBool>,
+}
+
+impl PacketSource for FakePacketSource {
+    async fn next_packet(&mut self) -> Option<Vec<u8>> {
+        if self.park && self.packets.is_empty() {
+            std::future::pending::<()>().await;
+        }
+        self.packets.pop_front()
+    }
+}
+
+impl Drop for FakePacketSource {
+    fn drop(&mut self) {
+        self.dropped.store(true, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn color_packet(payload: &[u8]) -> Vec<u8> {
+    let mut packet = Vec::new();
+    packet.extend_from_slice(&1u32.to_le_bytes());
+    packet.extend_from_slice(&0x4242_4242_u32.to_le_bytes());
+    packet.extend_from_slice(payload);
+    packet
 }
 
 pub(crate) struct FakeColorDevice {
@@ -107,17 +136,19 @@ impl ColorDevice for FakeColorDevice {
 
     fn start_color_loop(&self) -> Result<ColorLoop> {
         self.record("start_color_loop")?;
-        let (tx, rx) = mpsc::channel(4);
-        let mut state = self.state.lock().expect("fake state lock");
-        let frames: Vec<Vec<u8>> = state.frames.drain(..).collect();
-        for frame in frames {
-            tx.try_send(frame).expect("fake frame queue has room");
-        }
-        if state.hold_frame_channel {
-            state.live_frame_tx = Some(tx);
-        }
-        drop(state);
-        Ok(ColorLoop::from_parts(rx))
+        let (packets, park, dropped) = {
+            let mut state = self.state.lock().expect("fake state lock");
+            (
+                state.packets.drain(..).collect(),
+                state.park_source,
+                Arc::clone(&state.source_dropped),
+            )
+        };
+        Ok(ColorLoop::spawn(FakePacketSource {
+            packets,
+            park,
+            dropped,
+        }))
     }
 
     async fn read_calibration(&mut self) -> Result<Calibration> {

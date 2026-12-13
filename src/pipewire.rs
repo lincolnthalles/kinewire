@@ -1,16 +1,16 @@
 //! PipeWire video source for the Kinect V2 color stream.
 //!
 //! Runs the PipeWire main loop in a dedicated OS thread to avoid blocking the
-//! tokio runtime. JPEG frames are delivered from the tokio side via a bounded
-//! `std::sync::mpsc::sync_channel` and consumed inside the PW `process`
-//! callback.
+//! tokio runtime. JPEG frames are delivered from the tokio side via the
+//! bounded frame-delivery handoff and the newest queued frame is consumed
+//! inside the PW `process` callback.
 //!
 //! Only the Color (JPEG) stream is implemented here. Depth requires isochronous
 //! USB which is pending `nusb` stable support.
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
 
+use crate::frame_delivery::{self, FrameReceiver, FrameSender};
 use pipewire as pw;
 use pw::spa::param::format::FormatProperties as FP;
 use pw::spa::param::format::{MediaSubtype, MediaType};
@@ -22,15 +22,12 @@ use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
-/// Maximum number of assembled JPEG frames buffered between the USB reader and
-/// the PipeWire thread. Older frames are dropped when the queue is full.
-const FRAME_QUEUE_DEPTH: usize = 4;
 const FIRST_FRAME_VALID_STREAK_REQUIRED: u8 = 3;
 
 /// Color camera node — a PipeWire video source that pushes JPEG frames.
 pub struct ColorSource {
     /// Sender delivering completed JPEG frames to the PipeWire thread.
-    frame_tx: mpsc::SyncSender<Vec<u8>>,
+    frame_sender: FrameSender,
     /// PipeWire thread handle — kept alive for the lifetime of the source.
     _thread: std::thread::JoinHandle<()>,
     /// Whether any PipeWire client is actively streaming.
@@ -46,7 +43,7 @@ impl ColorSource {
     /// Returns the running `ColorSource`, ready to publish frames through
     /// the `FrameProvider` interface.
     pub fn start(node_name: &str) -> anyhow::Result<Self> {
-        let (frame_tx, frame_rx) = mpsc::sync_channel::<Vec<u8>>(FRAME_QUEUE_DEPTH);
+        let (frame_sender, frame_receiver) = frame_delivery::channel();
         let name = node_name.to_owned();
         let active_clients = Arc::new(AtomicBool::new(false));
         let active_clients_thread = Arc::clone(&active_clients);
@@ -58,7 +55,7 @@ impl ColorSource {
             .spawn(move || {
                 if let Err(e) = run_pw_thread(
                     &name,
-                    frame_rx,
+                    frame_receiver,
                     active_clients_thread,
                     clear_requested_thread,
                 ) {
@@ -68,7 +65,7 @@ impl ColorSource {
             .map_err(|e| anyhow::anyhow!("Failed to spawn PipeWire thread: {}", e))?;
 
         Ok(Self {
-            frame_tx,
+            frame_sender,
             _thread: thread,
             active_clients,
             clear_requested,
@@ -82,20 +79,20 @@ impl crate::session::FrameProvider for ColorSource {
     }
 
     fn clear_frame_buffer(&self) {
+        self.frame_sender.clear();
         self.clear_requested.store(true, Ordering::Release);
     }
 
     fn publish_frame(&self, jpeg: Vec<u8>) {
-        // Non-blocking: drop if PipeWire is behind to keep fresh frames flowing.
-        self.frame_tx.try_send(jpeg).ok();
+        self.frame_sender.push(jpeg);
     }
 }
 
 // -- PipeWire thread --
 
 struct UserData {
-    /// Receive end of the JPEG frame queue.
-    frame_rx: mpsc::Receiver<Vec<u8>>,
+    /// Receive end of the JPEG frame handoff.
+    frame_receiver: FrameReceiver,
     /// Bytes per pixel negotiated
     bpp: usize,
     /// Decoder options for zune_jpeg
@@ -112,7 +109,7 @@ struct UserData {
 
 fn run_pw_thread(
     node_name: &str,
-    frame_rx: mpsc::Receiver<Vec<u8>>,
+    frame_receiver: FrameReceiver,
     active_clients: Arc<AtomicBool>,
     clear_requested: Arc<AtomicBool>,
 ) -> anyhow::Result<()> {
@@ -142,7 +139,7 @@ fn run_pw_thread(
     let decode_options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::BGRA);
 
     let data = UserData {
-        frame_rx,
+        frame_receiver,
         bpp: 4,
         decode_options,
         last_frame: vec![0u8; 1920 * 1080 * 4],
@@ -238,7 +235,6 @@ fn run_pw_thread(
 fn process_video_frame(stream: &pw::stream::Stream, user_data: &mut UserData) {
     if user_data.clear_requested.swap(false, Ordering::AcqRel) {
         user_data.last_frame.fill(0);
-        while user_data.frame_rx.try_recv().is_ok() {}
         user_data.waiting_for_valid_first_frame = true;
         user_data.valid_first_frame_streak = 0;
         tracing::debug!("PW: frame buffer cleared; waiting for first valid frame");
@@ -256,21 +252,14 @@ fn process_video_frame(stream: &pw::stream::Stream, user_data: &mut UserData) {
 
     let dest = &mut datas[0];
 
-    let mut frame = match user_data.frame_rx.try_recv() {
-        Ok(f) => f,
-        Err(_) => {
-            let chunk = dest.chunk_mut();
-            *chunk.offset_mut() = 0;
-            *chunk.stride_mut() = 0;
-            *chunk.size_mut() = 0;
-            tracing::trace!("PW: no frame ready");
-            return;
-        }
+    let Some(frame) = user_data.frame_receiver.take_latest() else {
+        let chunk = dest.chunk_mut();
+        *chunk.offset_mut() = 0;
+        *chunk.stride_mut() = 0;
+        *chunk.size_mut() = 0;
+        tracing::trace!("PW: no frame ready");
+        return;
     };
-
-    while let Ok(f) = user_data.frame_rx.try_recv() {
-        frame = f;
-    }
 
     let stride = 1920 * user_data.bpp;
     let copy_len = stride * 1080;
