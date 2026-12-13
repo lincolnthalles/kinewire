@@ -1,5 +1,7 @@
 # Microsoft Kinect V2
+# RUN{builtin}+="uaccess" is required because 73-seat-late.rules consumes TAG+="uaccess" before 99- rules run.
+# The tag is kept so ACLs are re-applied when the seat session changes.
 # Vendor: 045e, Product: 02c4 (NUI Sensor)
-SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02c4", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02c4", MODE="0660", TAG+="uaccess", RUN{builtin}+="uaccess"
 # Vendor: 045e, Product: 02d8 (NUI Audio)
-SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02d8", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02d8", MODE="0660", TAG+="uaccess", RUN{builtin}+="uaccess"
