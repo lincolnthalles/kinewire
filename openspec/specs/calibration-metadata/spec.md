@@ -1,4 +1,6 @@
-# Purpose
+# Calibration Metadata
+
+## Purpose
 
 Define how the daemon reads and parses Kinect factory calibration metadata for runtime use and diagnostics.
 
@@ -14,15 +16,15 @@ The daemon MUST query calibration pages from device command transport during ses
 - **THEN** the daemon sends `KCMD_READ_DATA_PAGE` for color page `0x04` and depth page `0x03`
 - **AND THEN** receives fixed-size reply payloads for each page.
 
-### Requirement CAL-2: Parsed Typed Calibration
+### Requirement CAL-2: Parsed Calibration Values
 
-The daemon MUST parse raw calibration replies into typed structures.
+The daemon MUST parse raw calibration replies into calibration values.
 
 #### Scenario: Parse Successful Replies
 
 - **WHEN** calibration payloads are available
 - **THEN** the daemon parses color intrinsics/distortion and depth intrinsics/distortion parameters
-- **AND THEN** exposes parsed values to runtime logic and logs.
+- **AND THEN** exposes parsed values to consumers and logs them.
 
 ### Requirement CAL-3: Non-Fatal Calibration Failure
 

@@ -1,49 +1,45 @@
-# Purpose
+# USB Streaming
 
-Describe the USB-managed pipeline responsible for enabling/disabling color+depth loops, buffering decoded MJPEG frames, and presenting them to the PipeWire provider without leaking state.
+## Purpose
 
-> **Parked: depth/IR read loop (2026-02-26)** — A `start_depth_loop()` for isochronous EP 0x84 reads was designed but is blocked because `nusb` 0.2.2 only exposes Bulk and Interrupt transfer APIs. The existing `DepthParser` is ready; only the USB transport layer is missing. See `openspec/changes/add-ir-camera-device/`.
+Define the USB capture-loop lifecycle for Kinect color streaming: start and stop the loop, keep ingest running through decode failures, and report initialization errors with context.
 
-## ADDED Requirements
+## Requirements
 
-### Requirement: USB stream lifecycle management
+### Requirement: Color capture-loop lifecycle
 
-The USB streaming module SHALL provide `start_streaming` and `stop_streaming` APIs that perform calibration reads, enable transfer functions, and configure both color and depth interfaces before signaling readiness.
+The daemon SHALL start the color capture loop when streaming is requested and stop it when streaming ends. Device transfer state and interface settings are managed by usb-transfer (see usb-transfer).
 
-#### Scenario: Streaming starts cleanly
+#### Scenario: Streaming starts and stops
 
-- **WHEN** lifecycle action requests a wake
-- **THEN** USB streaming enables video transfer functions, configures IR alt settings, and starts both color and depth streams
-- **AND THEN** it returns a live `ColorLoop` that exposes decoded frames
+- **WHEN** the lifecycle requests streaming
+- **THEN** color ingest starts and frames flow to the PipeWire provider
 - **WHEN** stop is requested
-- **THEN** it disables transfer functions and releases device resources without panicking
+- **THEN** the color loop stops and device resources are released without panicking
 
-### Requirement: Last-good-frame gating for downstream hot path
+### Requirement: Decode failure does not stop the capture loop
 
-The module SHALL cache the most recent successfully decoded MJPEG frame and expose it to PipeWire via a lock-free sender channel so the hottest loop remains a single memory copy per frame.
+If a frame fails to decode, the capture loop SHALL continue ingesting and SHALL NOT trigger reconnect or reset the PipeWire provider.
 
-#### Scenario: Delivering a frame to PipeWire
+#### Scenario: Corrupt frame during streaming
 
-- **WHEN** a new JPEG frame decodes successfully
-- **THEN** the module updates the cached frame and forwards it to the PipeWire channel in one try-send
-- **AND THEN** downstream consumers read from the channel without blocking the USB thread
+- **WHEN** a frame fails to decode
+- **THEN** the capture loop keeps running
+- **AND THEN** no reconnect starts unless the device disconnects
+- **AND THEN** what is presented is decided by the provider (see pipewire-provider)
 
-### Requirement: Handle corrupt frames without dropping the stream
+### Requirement: Streaming initialization errors carry context
 
-If decoding fails, USB streaming SHALL continue emitting the last cached frame and SHALL avoid resetting the PipeWire provider, preserving continuity.
+The daemon SHALL return an error identifying the initialization step that failed.
 
-#### Scenario: Corrupt frame occurs during streaming
+#### Scenario: Capture-mode startup failure
 
-- **WHEN** the decoder returns an error for a frame
-- **THEN** the module refrains from emitting the corrupt frame and re-sends the last good frame
-- **AND THEN** the stream keeps running without entering reconnect loop unless the device disconnects
+- **WHEN** streaming initialization fails in capture mode
+- **THEN** the error names the failed step
+- **AND THEN** the CLI reports it and exits (see frame-capture)
 
-### Requirement: Safe error propagation for capture mode
+#### Scenario: Daemon-mode startup failure
 
-Capture mode SHALL reuse the same USB streaming APIs and SHALL gracefully return an error if the device cannot be initialized, providing context for CLI reporting.
-
-#### Scenario: Capture mode startup failure
-
-- **WHEN** `start_streaming` fails during capture mode
-- **THEN** the CLI receives a propagated error with context describing which initialization step failed
-- **AND THEN** the command exits with a user-friendly message while the daemon keeps retrying in regular mode
+- **WHEN** streaming initialization fails in daemon mode
+- **THEN** the error names the failed step
+- **AND THEN** the daemon retries after the reconnect backoff (see session-lifecycle)

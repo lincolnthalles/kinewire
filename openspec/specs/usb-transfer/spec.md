@@ -1,6 +1,8 @@
-# Purpose
+# USB Transfer
 
-Define how the Rust daemon initializes Kinect V2 USB state, sends control commands, and sustains streaming reliably on Linux usbfs.
+## Purpose
+
+Define how the daemon initializes Kinect V2 USB state, sends control commands, and sustains streaming reliably on Linux usbfs.
 
 ## Requirements
 
@@ -34,7 +36,7 @@ The daemon MUST tolerate Linux usbfs Bulk OUT timeout behavior while still valid
 - **WHEN** a command is sent on endpoint `0x02` and OUT completion times out
 - **THEN** the daemon treats the timeout as expected behavior
 - **AND THEN** it reads completion on endpoint `0x81`
-- **AND THEN** it validates `RESPONSE_MAGIC` before continuing.
+- **AND THEN** it validates the response magic (`0x0A6FE000`) before continuing.
 
 ### Requirement USB-4: Command Sequence Handling
 
@@ -44,18 +46,19 @@ The daemon MUST keep command sequencing stable and support fixed-sequence comman
 
 - **WHEN** regular commands are sent
 - **THEN** the daemon increments command sequence and resynchronizes on mismatch.
-- **WHEN** compatibility commands require fixed sequence values
-- **THEN** the daemon can force a specific sequence (for LED command family behavior).
+- **WHEN** an LED command family command is sent
+- **THEN** the daemon uses the fixed sequence value the device requires.
 
-### Requirement USB-5: Runtime Control Hooks
+### Requirement USB-5: Runtime Device Control
 
-The daemon MUST expose runtime USB control operations needed by the session lifecycle.
+The daemon MUST control Kinect streaming state during a session: video transfer function, IR interface alt setting, and status LED.
 
 #### Scenario: Session Start/Stop
 
 - **WHEN** a session starts
-- **THEN** it enables video transfer function state and can enable status LED.
+- **THEN** video transfer function is enabled
+- **AND THEN** the status LED is enabled when the device accepts it.
 - **WHEN** depth starts
-- **THEN** it sets IR interface alt setting to `1`.
-- **WHEN** session stops
-- **THEN** it disables streaming, IR alt setting, video transfer function, and status LED.
+- **THEN** IR interface alt setting is `1`.
+- **WHEN** the session stops
+- **THEN** streaming stops and IR alt setting, video transfer function, and status LED are disabled.

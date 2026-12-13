@@ -1,3 +1,5 @@
+# Frame Capture
+
 ## Purpose
 
 Specify how single-frame capture mode works when the `--capture` flag is provided.
@@ -37,14 +39,14 @@ The system SHALL exit after capturing one frame when `--capture` flag is provide
 
 ### Requirement: Capture preserves frame validation
 
-The system SHALL apply existing frame validation safeguards before saving captured frames.
+The system SHALL save only a complete frame that passed parser validation (see stream-parsing).
 
 #### Scenario: Corrupt frame is rejected
 
-- **WHEN** the parser detects an invalid or corrupt frame
+- **WHEN** a frame is incomplete or fails parser validation
 - **THEN** system continues waiting for a valid frame
 - **AND** system does NOT save corrupt frames
-- **AND** system does NOT exit until valid frame received or timeout
+- **AND** system does NOT exit until valid frame received or capture timeout expires
 
 ### Requirement: Capture provides user feedback
 
@@ -59,17 +61,6 @@ The system SHALL print a success or error message after capture attempt.
 
 - **WHEN** capture fails (device error, write error, timeout)
 - **THEN** system prints error description to stderr
-
-### Requirement: Capture mode defines flag precedence
-
-The system SHALL prioritize `--version` over `--capture` when both flags are provided.
-
-#### Scenario: Version and capture provided together
-
-- **WHEN** user runs `kinewire --version --capture=/tmp/frame.jpg`
-- **THEN** system prints version output
-- **AND** system exits with code 0
-- **AND** system does NOT initialize USB or PipeWire capture flow
 
 ### Requirement: Capture mode requires explicit overwrite opt-in
 
@@ -91,18 +82,18 @@ The system SHALL fail to capture if the destination file already exists unless `
 
 ### Requirement: Capture mode performs cleanup before exit
 
-The system SHALL stop active streams and restore device transfer state before exiting capture mode.
+The system SHALL stop the streaming session and restore device transfer state before exiting capture mode (see usb-transfer).
 
 #### Scenario: Cleanup after successful capture
 
 - **WHEN** a frame is captured and saved successfully
-- **THEN** system stops color and depth streams
-- **AND** system disables temporary streaming-related device state
+- **THEN** system stops the streaming session
+- **AND** system restores device transfer state
 - **AND** system exits with code 0
 
 #### Scenario: Cleanup after failed capture
 
 - **WHEN** capture fails after streams have started
-- **THEN** system stops color and depth streams
-- **AND** system disables temporary streaming-related device state
+- **THEN** system stops the streaming session
+- **AND** system restores device transfer state
 - **AND** system exits with non-zero code

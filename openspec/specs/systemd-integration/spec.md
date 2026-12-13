@@ -1,13 +1,10 @@
-## ADDED Requirements
+# Systemd Integration
 
-### Requirement: Systemd service unit is installed
+## Purpose
 
-The package SHALL install a user-level systemd service unit at `/usr/lib/systemd/user/kinewire.service`.
+Define the user-level systemd unit that runs the kinewire daemon.
 
-#### Scenario: Service unit file exists after package install
-
-- **WHEN** package is installed
-- **THEN** file `/usr/lib/systemd/user/kinewire.service` exists with correct permissions (644)
+## Requirements
 
 ### Requirement: Service starts after PipeWire
 
@@ -16,16 +13,16 @@ The systemd service unit SHALL declare dependencies ensuring it starts after Pip
 #### Scenario: Service waits for PipeWire
 
 - **WHEN** systemd evaluates service dependencies
-- **THEN** service has `After=pipewire.service` and `Requires=pipewire.service` directives
+- **THEN** the unit declares `After=pipewire.service` and `Requires=pipewire.service`
 
-### Requirement: Service binary path is correct
+### Requirement: Service invokes the installed binary
 
-The systemd service unit SHALL reference the installed binary at `/usr/bin/kinewire`.
+The systemd service unit SHALL start the installed kinewire binary.
 
-#### Scenario: ExecStart points to correct binary
+#### Scenario: ExecStart invokes kinewire
 
 - **WHEN** systemd parses the service unit
-- **THEN** `ExecStart` directive is set to `/usr/bin/kinewire`
+- **THEN** `ExecStart` invokes the kinewire binary installed by the package (see package-distribution)
 
 ### Requirement: Service restarts on failure
 

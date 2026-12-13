@@ -1,4 +1,6 @@
-# Purpose
+# Stream Parsing
+
+## Purpose
 
 Define packet-to-frame parsing behavior for Kinect color/depth USB payload streams.
 
@@ -30,18 +32,11 @@ Parsers MUST drop invalid fragments and recover on subsequent valid boundaries.
 #### Scenario: Bad Color Magic
 
 - **WHEN** color header magic is invalid
-- **THEN** parser increments drop counters and skips the packet without panicking.
+- **THEN** the parser drops the packet without panicking
+- **AND THEN** it resumes at the next valid boundary.
 
 #### Scenario: Invalid Depth Footer
 
 - **WHEN** depth footer validation fails (`magic/length/subsequence` mismatch)
-- **THEN** parser clears partial frame state and waits for next sync boundary.
-
-### Requirement PARSE-4: Testable Parser Behavior
-
-Core parser behavior MUST be covered by unit tests without requiring hardware.
-
-#### Scenario: Offline Tests
-
-- **WHEN** parser test fixtures simulate packet sequences
-- **THEN** tests verify frame completion, drop behavior, and resynchronization logic.
+- **THEN** the parser discards the partial frame
+- **AND THEN** it waits for the next sync boundary.

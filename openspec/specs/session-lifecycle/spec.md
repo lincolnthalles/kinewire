@@ -1,50 +1,81 @@
-# Purpose
+# Session Lifecycle
 
-Define how the daemon tracks client demand, idle timers, standby wake/wakeful transitions, and recovery so every consumer of the lifecycle controller can rely on consistent state transitions.
+## Purpose
 
-> **Parked: dual-stream demand (2026-02-26)** — Extending demand tracking to union color + IR clients was designed but is blocked by missing isochronous support in `nusb`. See `openspec/changes/add-ir-camera-device/`.
+Define how the daemon tracks client demand, applies the idle timeout, enters standby, wakes, and recovers from device failures so power and streaming behavior stay consistent.
 
-## ADDED Requirements
+## Requirements
 
-### Requirement: Track client demand for state transitions
+### Requirement: Client demand drives power state
 
-The lifecycle controller SHALL maintain a `SessionState` that reflects whether the daemon is `Standby`, `Active`, or `IdlePending` so downstream modules can make precise decisions about powering the Kinect device.
+The daemon SHALL drive power and streaming state from PipeWire client activity (see pipewire-provider).
 
-#### Scenario: Clients start and stop consuming the stream
+#### Scenario: Last client leaves
 
-- **WHEN** the PipeWire provider reports at least one active client
-- **THEN** the controller transitions to `Active` and signals a `Wake` action
-- **WHEN** no clients remain and the idle timer elapses
-- **THEN** the controller transitions to `Standby` and emits `EnterStandby`
+- **WHEN** no clients remain for the idle timeout
+- **THEN** the daemon enters standby
 
-### Requirement: Idle timer enforcement
+### Requirement: Idle timeout is configurable and debounced
 
-The controller SHALL start a configurable idle timer (default 4 seconds) when the stream becomes inactive and SHALL cancel the timer immediately if a client resurfaces.
+The daemon SHALL use an idle timeout of 4 seconds and SHALL cancel a pending standby when a client returns before the timeout elapses.
 
-#### Scenario: Idle timer cancellation
+#### Scenario: Client returns during the idle window
 
-- **WHEN** clients disconnect and the idle timer begins
-- **THEN** the controller enters `IdlePending` while the timer runs
-- **WHEN** a new client arrives before the timer finishes
-- **THEN** the controller cancels the timer and re-enters `Active`
+- **WHEN** the last client disconnects and a new client connects before the idle timeout elapses
+- **THEN** the daemon stays active and does not enter standby
+
+#### Scenario: Idle threshold reached
+
+- **WHEN** zero active PipeWire clients are observed continuously for the idle timeout
+- **THEN** the daemon enters standby
+- **AND THEN** it records the standby transition in the lifecycle log
+
+### Requirement: Standby minimizes runtime work
+
+In standby the daemon SHALL stop Kinect streaming and SHALL NOT process new image data.
+
+#### Scenario: Daemon is in standby
+
+- **WHEN** standby is active
+- **THEN** Kinect streaming is stopped
+- **AND THEN** no frames are ingested or decoded
+
+### Requirement: New client demand wakes streaming
+
+The daemon SHALL leave standby and reinitialize Kinect streaming when a new PipeWire client becomes active.
+
+#### Scenario: Client connects during standby
+
+- **WHEN** at least one PipeWire client becomes active during standby
+- **THEN** Kinect streaming is reinitialized
+- **AND THEN** frame delivery resumes without a daemon restart
+
+### Requirement: Standby stops streams after the provider frame-buffer clear
+
+On entering standby the daemon SHALL stop Kinect streams only after the PipeWire provider has cleared its frame buffer (see pipewire-provider).
+
+#### Scenario: Standby ordering
+
+- **WHEN** the daemon enters standby
+- **THEN** Kinect streaming stops only after the provider has cleared its frame buffer
 
 ### Requirement: Controlled reconnect loop
 
-On device disconnect/errors, the controller SHALL wait a fixed backoff (e.g., 3 seconds) before attempting to restart the streaming pipeline and SHALL expose the reconnect attempt status so instrumentation can observe it.
+On device disconnect or error the daemon SHALL wait a backoff of 3 seconds before restarting the streaming pipeline and SHALL log each attempt.
 
 #### Scenario: Device disconnects unexpectedly
 
-- **WHEN** the USB pipeline reports a disconnect error
-- **THEN** the controller emits `EnterIdlePending`, waits the backoff, and retries the streaming setup
-- **AND THEN** the controller reports the reconnect attempt via tracing before signaling success or failure
+- **WHEN** the USB pipeline reports a disconnect or error
+- **THEN** the daemon logs `Device session ended: <reason>. Retrying in <n>s…`
+- **AND THEN** it waits the backoff and retries streaming setup
 
-### Requirement: Lifecycle actions exposed to consumers
+### Requirement: Graceful shutdown on interrupt
 
-The controller SHALL expose a documented `SessionAction` enum and a callback interface that allows `usb-streaming` to start/stop streams based on lifecycle events without sharing mutable state.
+On SIGINT the daemon SHALL stop the streaming session, release device resources, and exit, logging the shutdown.
 
-#### Scenario: Lifecycle drives USB streaming
+#### Scenario: User presses Ctrl-C
 
-- **WHEN** the controller action is `Wake`
-- **THEN** the streaming module starts color/depth loops via the provided callback
-- **WHEN** the action is `EnterStandby`
-- **THEN** the streaming module stops loops and clears buffers
+- **WHEN** the daemon receives SIGINT
+- **THEN** it logs `Ctrl-C received — shutting down after current frame…`
+- **AND THEN** it stops the streaming session and releases device resources
+- **AND THEN** it logs `Kinewire Stopped.` and exits
