@@ -119,7 +119,7 @@ fn run_pw_thread(
         .map_err(|e| anyhow::anyhow!("PW connect: {}", e))?;
 
     let stream_rc = pw::stream::StreamRc::new(
-        core.clone(),
+        core,
         node_name,
         properties! {
             *pw::keys::MEDIA_TYPE        => "Video",
@@ -425,7 +425,7 @@ fn decode_and_copy_frame(
 
         match (out_colorspace, decoded_data.len()) {
             (ColorSpace::RGB, len) if len == 1920 * 1080 * 3 => {
-                for (i, pixel) in decoded_data.chunks_exact(3).enumerate() {
+                for (i, pixel) in decoded_data.as_chunks::<3>().0.iter().enumerate() {
                     let out_idx = i * 4;
                     slice[out_idx] = pixel[2]; // B
                     slice[out_idx + 1] = pixel[1]; // G
@@ -434,7 +434,7 @@ fn decode_and_copy_frame(
                 }
             }
             (ColorSpace::RGBA, len) if len == 1920 * 1080 * 4 => {
-                for (i, pixel) in decoded_data.chunks_exact(4).enumerate() {
+                for (i, pixel) in decoded_data.as_chunks::<4>().0.iter().enumerate() {
                     let out_idx = i * 4;
                     slice[out_idx] = pixel[2]; // B
                     slice[out_idx + 1] = pixel[1]; // G
