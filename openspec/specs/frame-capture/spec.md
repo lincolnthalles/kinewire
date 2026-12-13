@@ -82,18 +82,18 @@ The system SHALL fail to capture if the destination file already exists unless `
 
 ### Requirement: Capture mode performs cleanup before exit
 
-The system SHALL stop the streaming session and restore device transfer state before exiting capture mode (see usb-transfer).
+The system SHALL stop the color stream and restore device transfer state before exiting capture mode (see usb-transfer).
 
 #### Scenario: Cleanup after successful capture
 
 - **WHEN** a frame is captured and saved successfully
-- **THEN** system stops the streaming session
+- **THEN** system stops the color stream
 - **AND** system restores device transfer state
 - **AND** system exits with code 0
 
 #### Scenario: Cleanup after failed capture
 
 - **WHEN** capture fails after streams have started
-- **THEN** system stops the streaming session
+- **THEN** system stops the color stream
 - **AND** system restores device transfer state
 - **AND** system exits with non-zero code

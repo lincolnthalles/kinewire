@@ -1,6 +1,7 @@
 //! Session lifecycle management, including state machine and main session loop.
 
-use crate::{pipewire, usb, usb_streaming};
+use crate::color_stream::{ColorDeviceFactory, open_color_session};
+use crate::pipewire;
 use anyhow::Result;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -75,73 +76,49 @@ pub fn next_state(
     }
 }
 
-pub async fn run_daemon(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionEnd {
+    Standby,
+    Shutdown,
+}
+
+#[derive(Default)]
+pub(crate) struct FrameForwarder {
+    frames_completed: u64,
+}
+
+impl FrameForwarder {
+    pub(crate) fn process_color_frame(
+        &mut self,
+        jpeg: Vec<u8>,
+        color_source: &pipewire::ColorSource,
+    ) {
+        self.frames_completed += 1;
+        tracing::debug!("Frame {} - {} bytes", self.frames_completed, jpeg.len());
+
+        // Non-blocking: drop if PipeWire is behind to keep fresh frames flowing.
+        color_source.frame_tx.try_send(jpeg).ok();
+    }
+
+    pub(crate) fn frames_completed(&self) -> u64 {
+        self.frames_completed
+    }
+}
+
+pub async fn run_daemon<F: ColorDeviceFactory>(
     color_source: &pipewire::ColorSource,
     shutdown: &Arc<AtomicBool>,
     config: SessionConfig,
+    factory: &F,
 ) -> Result<()> {
     // Instrumentation hooks are intentionally emitted at this boundary so
     // startup/reconnect/shutdown spans remain consistent with previous logs.
-    loop {
-        if shutdown.load(Ordering::SeqCst) {
-            break;
-        }
-
-        let session_result = run_device_session(color_source, shutdown, config).await;
-        if reconnect_needed(shutdown.load(Ordering::SeqCst), &session_result) {
-            if let Err(e) = session_result {
-                tracing::warn!(
-                    "Device session ended: {}. Retrying in {}s…",
-                    e,
-                    config.reconnect_delay.as_secs()
-                );
-                tokio::time::sleep(config.reconnect_delay).await;
-            }
-        } else {
-            session_result?;
-            break;
-        }
-    }
-
-    Ok(())
-}
-
-pub(crate) fn reconnect_needed(shutdown_requested: bool, session_result: &Result<()>) -> bool {
-    !shutdown_requested && session_result.is_err()
-}
-
-pub async fn run_device_session(
-    color_source: &pipewire::ColorSource,
-    shutdown: &Arc<AtomicBool>,
-    config: SessionConfig,
-) -> Result<()> {
-    let mut kinect = usb::KinectDevice::connect().await?;
-    tracing::info!("Connected to Kinect V2");
-
-    match kinect.read_calibration().await {
-        Ok(cal) => tracing::info!(
-            "Calibration: depth fx={:.1} color f={:.1}",
-            cal.depth.fx,
-            cal.color.f
-        ),
-        Err(e) => tracing::warn!("Could not read calibration: {}", e),
-    }
-
-    let mut state = SessionState::Standby;
-    let mut color_loop: Option<usb::ColorLoop> = None;
-    let mut frame_forwarder = usb_streaming::FrameForwarder::default();
-
-    if color_source.has_active_clients() {
-        color_loop = Some(usb_streaming::start_streaming(&mut kinect).await?);
-        state = SessionState::Active;
-        tracing::info!("Client demand detected at startup: streaming active");
-    } else {
+    if !color_source.has_active_clients() {
         tracing::info!(
             "No active PipeWire clients at startup: entering standby until demand appears"
         );
     }
-
-    tracing::info!("Running - Ctrl-C to stop");
+    let mut state = SessionState::Standby;
     let mut control_tick = tokio::time::interval(config.control_tick);
     control_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -150,44 +127,126 @@ pub async fn run_device_session(
             break;
         }
 
-        let mut action = SessionAction::None;
+        if matches!(state, SessionState::Standby) {
+            control_tick.tick().await;
+            let (next, action) = next_state(
+                state,
+                color_source.has_active_clients(),
+                Instant::now(),
+                config.idle_timeout,
+            );
+            state = next;
+            if action == SessionAction::Wake {
+                tracing::info!("Client activity detected: waking Kinect streams");
+            }
+            continue;
+        }
 
-        if let Some(color_rx) = color_loop.as_mut() {
-            tokio::select! {
-                _ = control_tick.tick() => {
-                    action = handle_tick(&mut state, color_source, config.idle_timeout);
+        match run_color_session(color_source, shutdown, config, factory).await {
+            Ok(SessionEnd::Standby) => state = SessionState::Standby,
+            Ok(SessionEnd::Shutdown) => break,
+            Err(error) => {
+                if shutdown.load(Ordering::SeqCst) {
+                    tracing::warn!("Device session ended: {error}");
+                    break;
                 }
-                maybe_jpeg = color_rx.recv() => {
-                    match maybe_jpeg {
-                        Some(jpeg) => frame_forwarder.process_color_frame(jpeg, color_source),
-                        None => anyhow::bail!("Color frame channel closed (device disconnected)"),
+                tracing::warn!(
+                    "Device session ended: {error}. Retrying in {}s…",
+                    config.reconnect_delay.as_secs()
+                );
+                state = SessionState::Standby;
+                tokio::time::sleep(config.reconnect_delay).await;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+async fn run_color_session<F: ColorDeviceFactory>(
+    color_source: &pipewire::ColorSource,
+    shutdown: &Arc<AtomicBool>,
+    config: SessionConfig,
+    factory: &F,
+) -> Result<SessionEnd> {
+    let mut stream = open_color_session(factory).await?;
+    tracing::info!("Running - Ctrl-C to stop");
+
+    let mut state = SessionState::Active;
+    let mut frame_forwarder = FrameForwarder::default();
+    let mut control_tick = tokio::time::interval(config.control_tick);
+    control_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    loop {
+        if shutdown.load(Ordering::SeqCst) {
+            tracing::info!(
+                "Session complete: {} JPEG frames.",
+                frame_forwarder.frames_completed()
+            );
+            match stream.stop().await {
+                Ok(()) => tracing::info!("Streams stopped"),
+                Err(error) => {
+                    tracing::warn!("Failed to stop color stream during shutdown: {error}")
+                }
+            }
+            return Ok(SessionEnd::Shutdown);
+        }
+
+        let mut action = SessionAction::None;
+        tokio::select! {
+            _ = control_tick.tick() => {
+                action = handle_tick(&mut state, color_source, config.idle_timeout);
+            }
+            maybe_jpeg = stream.recv() => {
+                match maybe_jpeg {
+                    Some(jpeg) => frame_forwarder.process_color_frame(jpeg, color_source),
+                    None => {
+                        color_source.clear_frame_buffer();
+                        if let Err(error) = stream.stop().await {
+                            tracing::warn!(
+                                "Failed to stop color stream after disconnect: {error}"
+                            );
+                        }
+                        if shutdown.load(Ordering::SeqCst) {
+                            return Ok(SessionEnd::Shutdown);
+                        }
+                        anyhow::bail!("Color frame channel closed (device disconnected)");
                     }
                 }
             }
-        } else {
-            control_tick.tick().await;
-            action = handle_tick(&mut state, color_source, config.idle_timeout);
         }
 
-        execute_session_action(
-            action,
-            &mut kinect,
-            &mut color_loop,
-            color_source,
-            config.idle_timeout,
-        )
-        .await?;
+        match action {
+            SessionAction::None | SessionAction::Wake => {}
+            SessionAction::EnterIdlePending => {
+                tracing::info!(
+                    "No active clients detected: starting {}s standby timer",
+                    config.idle_timeout.as_secs()
+                );
+            }
+            SessionAction::CancelIdle => {
+                tracing::info!("Client activity resumed before idle timeout: staying active");
+            }
+            SessionAction::EnterStandby => {
+                tracing::info!(
+                    "No active clients for {}s: entering standby and stopping Kinect streams",
+                    config.idle_timeout.as_secs()
+                );
+                tracing::info!(
+                    "Session complete: {} JPEG frames.",
+                    frame_forwarder.frames_completed()
+                );
+                color_source.clear_frame_buffer();
+                match stream.stop().await {
+                    Ok(()) => tracing::info!("Streams stopped"),
+                    Err(error) => {
+                        tracing::warn!("Failed to stop color stream on standby: {error}")
+                    }
+                }
+                return Ok(SessionEnd::Standby);
+            }
+        }
     }
-
-    tracing::info!(
-        "Session complete: {} JPEG frames.",
-        frame_forwarder.frames_completed()
-    );
-
-    usb_streaming::stop_streaming(&mut kinect, &mut color_loop).await;
-    tracing::info!("Streams stopped");
-
-    Ok(())
 }
 
 fn handle_tick(
@@ -200,39 +259,4 @@ fn handle_tick(
     let (next, next_action) = next_state(*state, clients_active, now, idle_timeout);
     *state = next;
     next_action
-}
-
-async fn execute_session_action(
-    action: SessionAction,
-    kinect: &mut usb::KinectDevice,
-    color_loop: &mut Option<usb::ColorLoop>,
-    color_source: &pipewire::ColorSource,
-    idle_timeout: Duration,
-) -> Result<()> {
-    match action {
-        SessionAction::None => {}
-        SessionAction::EnterIdlePending => {
-            tracing::info!(
-                "No active clients detected: starting {}s standby timer",
-                idle_timeout.as_secs()
-            );
-        }
-        SessionAction::CancelIdle => {
-            tracing::info!("Client activity resumed before idle timeout: staying active");
-        }
-        SessionAction::EnterStandby => {
-            tracing::info!(
-                "No active clients for {}s: entering standby and stopping Kinect streams",
-                idle_timeout.as_secs()
-            );
-            color_source.clear_frame_buffer();
-            usb_streaming::stop_streaming(kinect, color_loop).await;
-        }
-        SessionAction::Wake => {
-            tracing::info!("Client activity detected: waking Kinect streams");
-            *color_loop = Some(usb_streaming::start_streaming(kinect).await?);
-        }
-    }
-
-    Ok(())
 }

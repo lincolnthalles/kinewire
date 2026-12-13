@@ -147,25 +147,3 @@ mod pipewire_tests {
         assert_eq!(clean, &[0xFF, 0xD8, 0x12, 0x34, 0xFF, 0xD9]);
     }
 }
-
-mod session_tests {
-    use crate::session::reconnect_needed;
-
-    #[test]
-    fn reconnect_needed_when_session_errors_and_not_shutting_down() {
-        let session_result: anyhow::Result<()> = Err(anyhow::anyhow!("disconnect"));
-        assert!(reconnect_needed(false, &session_result));
-    }
-
-    #[test]
-    fn reconnect_not_needed_when_shutdown_requested() {
-        let session_result: anyhow::Result<()> = Err(anyhow::anyhow!("disconnect"));
-        assert!(!reconnect_needed(true, &session_result));
-    }
-
-    #[test]
-    fn reconnect_not_needed_when_session_succeeds() {
-        let session_result: anyhow::Result<()> = Ok(());
-        assert!(!reconnect_needed(false, &session_result));
-    }
-}

@@ -32,11 +32,27 @@ pub struct ColorLoop {
 }
 
 impl ColorLoop {
+    #[cfg(test)]
+    pub(crate) fn from_parts(rx: mpsc::Receiver<Vec<u8>>) -> Self {
+        Self {
+            rx,
+            stop: Arc::new(AtomicBool::new(false)),
+            task: tokio::spawn(async {}),
+        }
+    }
+
     pub async fn recv(&mut self) -> Option<Vec<u8>> {
         self.rx.recv().await
     }
 
     pub fn stop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.task.abort();
+    }
+}
+
+impl Drop for ColorLoop {
+    fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         self.task.abort();
     }

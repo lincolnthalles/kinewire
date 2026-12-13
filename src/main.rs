@@ -4,12 +4,12 @@ use tracing::info;
 
 pub mod calibration;
 pub mod cli;
+pub mod color_stream;
 pub mod parser;
 pub mod pipewire;
 pub mod protocol;
 pub mod session;
 pub mod usb;
-pub mod usb_streaming;
 
 #[cfg(test)]
 mod tests;
@@ -44,7 +44,14 @@ async fn main() -> Result<()> {
         shutdown_ctrl_c.store(true, std::sync::atomic::Ordering::SeqCst);
     });
 
-    session::run_daemon(&color_source, &shutdown, session::SessionConfig::default()).await?;
+    let factory = color_stream::KinectDeviceFactory;
+    session::run_daemon(
+        &color_source,
+        &shutdown,
+        session::SessionConfig::default(),
+        &factory,
+    )
+    .await?;
 
     info!("Kinewire Stopped.");
     Ok(())
