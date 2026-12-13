@@ -1,8 +1,23 @@
-## ADDED Requirements
+# Package Distribution
+
+## Purpose
+
+Define the files and metadata shipped in the kinewire deb and rpm packages and published on release.
+
+## Requirements
+
+### Requirement: Binary is installed
+
+The package SHALL install the kinewire binary at `/usr/bin/kinewire`.
+
+#### Scenario: Binary present after install
+
+- **WHEN** package is installed
+- **THEN** `/usr/bin/kinewire` exists and is executable
 
 ### Requirement: udev rules are installed
 
-The package SHALL install udev rules at `/usr/lib/udev/rules.d/99-kinewire.rules` for both Kinect V2 device IDs.
+The package SHALL install udev rules at `/usr/lib/udev/rules.d/99-kinewire.rules` with permissions 644.
 
 #### Scenario: udev rules file exists after package install
 
@@ -28,19 +43,24 @@ The udev rules SHALL grant read/write access to both Kinect V2 USB devices (VID 
 - **WHEN** udev rules are evaluated
 - **THEN** rules set `TAG+="uaccess"` for systemd-logind integration
 
+### Requirement: systemd user unit is installed
+
+The package SHALL install the systemd user unit at `/usr/lib/systemd/user/kinewire.service` with permissions 644 (see systemd-integration).
+
+#### Scenario: Unit file exists after package install
+
+- **WHEN** package is installed
+- **THEN** file `/usr/lib/systemd/user/kinewire.service` exists with permissions 644
+
 ### Requirement: udev rules are reloaded on package install
 
-The package post-install script SHALL reload udev rules and trigger device re-evaluation.
+After installation the package SHALL reload udev rules and re-evaluate connected devices.
 
-#### Scenario: udevadm control called on install
+#### Scenario: Updated rules apply without reboot
 
-- **WHEN** package postinst runs
-- **THEN** `udevadm control --reload-rules` is executed
-
-#### Scenario: udevadm trigger called on install
-
-- **WHEN** package postinst runs
-- **THEN** `udevadm trigger` is executed to re-evaluate connected devices
+- **WHEN** package post-install completes
+- **THEN** udev rules are reloaded
+- **AND THEN** connected Kinect devices are re-evaluated
 
 ### Requirement: Debian package is generated
 

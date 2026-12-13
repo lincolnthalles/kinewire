@@ -1,8 +1,8 @@
-# Purpose
+# PipeWire Provider
+
+## Purpose
 
 Define how the daemon publishes Kinect color frames to PipeWire as a camera source that OBS/WebRTC clients can consume reliably.
-
-> **Parked: IR source (2026-02-26)** — A second `Video/Source` node for depth/IR (`Kinect V2 IR`, GRAY16_LE, 512×424@30) was designed but is blocked because `nusb` lacks isochronous transfer support for EP 0x84. See `openspec/changes/add-ir-camera-device/` for full design and findings.
 
 ## Requirements
 
@@ -26,51 +26,49 @@ The daemon MUST advertise a concrete raw output format suitable for OBS/WebRTC.
 - **THEN** the stream advertises raw `BGRx` at `1920x1080` and `30/1` framerate
 - **AND THEN** negotiated buffers are sized for uncompressed frames.
 
-### Requirement PW-3: Mappable Buffer Delivery
+### Requirement PW-3: Frame Delivery
 
-The daemon MUST request mappable PipeWire buffers and write decoded frames into mapped memory.
+The daemon SHALL deliver decoded frames to PipeWire clients with metadata that matches each frame.
 
 #### Scenario: Active Consumer
 
 - **WHEN** the stream transitions `Paused -> Streaming`
-- **THEN** the daemon dequeues output buffers
-- **AND THEN** writes decoded frame bytes into mapped data slices
-- **AND THEN** publishes chunk metadata (`offset`, `stride`, `size`) for each frame.
+- **THEN** the daemon delivers decoded frame bytes with chunk metadata (`offset`, `stride`, `size`) matching the frame
 
-### Requirement PW-4: Graph Driving
+### Requirement PW-4: Frame Pacing
 
-The daemon MUST keep process callbacks advancing at camera framerate while clients are connected.
+The daemon SHALL pace frame delivery at approximately the camera framerate while clients are connected.
 
 #### Scenario: Process Triggering
 
-- **WHEN** the stream is configured as a driver stream
-- **THEN** a periodic trigger drives processing at approximately 30 fps.
+- **WHEN** a client is connected
+- **THEN** frames are delivered at approximately 30 fps
 
 ### Requirement PW-5: Backpressure Safety
 
-The daemon MUST avoid unbounded growth when PipeWire is slower than USB ingest.
+The daemon MUST avoid unbounded growth when PipeWire is slower than USB ingest. Empty chunks carry no visible frame payload and are used only for backpressure.
 
 #### Scenario: Consumer Lag
 
-- **WHEN** no free PipeWire buffers or no new frames are available
-- **THEN** the daemon emits empty chunks or drops stale queued frames
+- **WHEN** no free PipeWire buffers or no new frame are available
+- **THEN** the daemon emits an empty chunk or drops stale queued frames
 - **AND THEN** keeps the stream alive without crashing.
 
-### Requirement: PW-6 Client Activity Signal
+### Requirement PW-6: Client Activity State
 
-The PipeWire provider MUST expose whether at least one downstream client is actively consuming the stream so lifecycle orchestration can apply idle power management.
+The provider SHALL treat the stream as active while at least one client is consuming it and inactive when none remain.
 
-#### Scenario: Client begins consuming stream
+#### Scenario: Client begins consuming
 
-- **WHEN** the PipeWire stream transitions to an active consumer state
-- **THEN** the provider reports active-client status to the daemon lifecycle controller.
+- **WHEN** a client starts consuming the stream
+- **THEN** the stream is active
 
-#### Scenario: Last active client disconnects
+#### Scenario: Last client disconnects
 
-- **WHEN** the PipeWire stream no longer has active consumers
-- **THEN** the provider reports inactive-client status to the daemon lifecycle controller.
+- **WHEN** no clients remain
+- **THEN** the stream is inactive
 
-### Requirement: PW-7 Provider Availability During Device Standby
+### Requirement PW-7: Provider Availability During Device Standby
 
 The PipeWire provider MUST remain registered and discoverable while Kinect hardware streaming is in standby.
 
@@ -78,9 +76,9 @@ The PipeWire provider MUST remain registered and discoverable while Kinect hardw
 
 - **WHEN** the daemon enters standby
 - **THEN** the `Video/Source` node remains present in PipeWire
-- **AND THEN** new clients can discover and connect to trigger wake.
+- **AND THEN** new clients can discover and connect.
 
-### Requirement: PW-8 First Visible Frame MUST Be Valid After Startup or Wake
+### Requirement PW-8: First Visible Frame Is Valid After Startup or Wake
 
 The PipeWire provider MUST suppress frame output after initial startup and after standby wake until at least one frame decodes successfully.
 
@@ -96,28 +94,21 @@ The PipeWire provider MUST suppress frame output after initial startup and after
 - **THEN** the provider emits no visible frame chunks for those corrupted frames
 - **AND** the first emitted frame after wake is a successfully decoded frame
 
-### Requirement: PW-9 In-Stream Tearing Prevention Remains Active
+### Requirement PW-9: In-Stream Tearing Prevention Remains Active
 
-After first-frame gating completes, the provider MUST continue using last-good-frame fallback for transient decode failures during active streaming.
+After first-frame gating completes, the provider MUST continue presenting the last successfully decoded frame when a transient decode failure occurs.
 
 #### Scenario: Corrupt frame during active stream
 
 - **WHEN** streaming is already active and a frame decode fails
-- **THEN** the provider falls back to the last successfully decoded frame
-- **AND** stream continuity is preserved without visible tearing spikes
+- **THEN** the provider keeps presenting the last successfully decoded frame
+- **AND** stream continuity is preserved
 
-### Requirement: PW-10 Frame Buffer Clear on Standby
+### Requirement PW-10: Frame Buffer Clear on Standby
 
-The PipeWire provider MUST clear its internal frame buffer when the daemon transitions to standby state.
+The PipeWire provider MUST clear its frame buffer when the daemon transitions to standby state.
 
 #### Scenario: Standby transition clears frame buffer
 
 - **WHEN** the daemon transitions to standby state
-- **THEN** the `last_frame` buffer is cleared to black (all zeros)
-- **AND THEN** subsequent clients connecting see a black frame before fresh frames arrive
-
-#### Scenario: Active streaming preserves frame buffer
-
-- **WHEN** the daemon is actively streaming
-- **AND** a corrupted frame is decoded
-- **THEN** the last good frame is still displayed (tearing fix preserved)
+- **THEN** clients see a black frame until a fresh frame arrives

@@ -11,6 +11,9 @@ Canonical coding standards for AI agents working on this codebase.
 ### Modules and interfaces
 
 - Give one clear responsibility per module. Entry points handle wiring and startup flow only.
+- Keep `main.rs` focused on lifecycle orchestration; delegate branch-heavy logic to helper functions with explicit responsibilities.
+- Split parser code by stream responsibility into dedicated module files with a narrow entry point.
+- Refactors preserve externally observable behavior and pass the project formatting, lint, and test gates.
 - Place logic in its domain module. Do not create or expand catch-all `utils` or `helpers` modules.
 - Separate pure domain logic from I/O and platform integration. Make dependencies explicit through signatures.
 - Accept dependencies, do not create them. Pass I/O, config, and environment-derived values through the interface. Never instantiate subprocess, filesystem, or network clients inside domain logic.
@@ -25,6 +28,7 @@ Canonical coding standards for AI agents working on this codebase.
 ### Error handling and state
 
 - Add context when propagating errors. No silent failures.
+- Do not introduce panics in touched production code; propagate recoverable failures via `Result` with context.
 - Catch at architectural seams, not randomly. Fail fast on unrecoverable paths.
 - Emit warnings for recoverable errors and descriptive errors for fatal failures.
 - Use a Unicode ellipsis (`…`), not three dots, in logs and status output.
@@ -51,6 +55,7 @@ Canonical coding standards for AI agents working on this codebase.
 ### Tests
 
 - Prefer deep interface and integration coverage through public seams; keep unit tests only for pure domain logic that needs no I/O.
+- Keep large wiring files free of inline test blocks; place those tests in dedicated module-local test files.
 - Add only high-value tests that prevent regressions or validate correctness. Cover success, failure, and practical (never theoretical) edge cases for new behavior.
 - Add no tests for statically defined values and no negative tests for removed logic.
 - Test public contracts and behavior only with deep equality over whole objects. Do not test private helpers directly and do not duplicate implementation logic in the test.
@@ -69,4 +74,5 @@ Canonical coding standards for AI agents working on this codebase.
 - Ignore intentionally with `let _ =`. Allow `.ok()` for best-effort cleanup and `Option` chains.
 - Prefer method references over closures and inline format args (`format!("{var}")`).
 - Never ship `todo!` or `dbg!`. Remove them before linting.
+- Keep JPEG decoding pure Rust: use `zune-jpeg`; do not link `libjpeg-turbo` through `turbojpeg`.
 - Prefer `assert_eq!()` on entire objects, not individual fields.

@@ -46,3 +46,10 @@ The system SHALL exit immediately after printing version information without ini
 - **THEN** no PipeWire connections are established
 - **AND** no USB device initialization occurs
 - **AND** no logging subsystem is initialized
+
+#### Scenario: Version and capture provided together
+
+- **WHEN** user runs `kinewire --version --capture=/tmp/frame.jpg`
+- **THEN** system prints version output
+- **AND** system exits with code 0
+- **AND** system does not initialize USB or PipeWire capture flow
