@@ -26,22 +26,12 @@ The package SHALL install udev rules at `/usr/lib/udev/rules.d/99-kinewire.rules
 
 ### Requirement: udev rules grant device access
 
-The udev rules SHALL grant read/write access to both Kinect V2 USB devices (VID 0x045e, PIDs 0x02c4 and 0x02d8).
+The udev rules SHALL grant read/write access to both Kinect V2 USB devices (VID 0x045e, PIDs 0x02c4 and 0x02d8) for the active seat user, and SHALL NOT grant access to other unprivileged users.
 
-#### Scenario: Rules cover both device IDs
+#### Scenario: Both devices are accessible only to the seat user
 
-- **WHEN** udev rules are evaluated
-- **THEN** rules match `ATTR{idVendor}=="045e"` with both `ATTR{idProduct}=="02c4"` and `ATTR{idProduct}=="02d8"`
-
-#### Scenario: Rules use MODE 0666
-
-- **WHEN** udev rules are evaluated
-- **THEN** rules set `MODE="0666"` to grant read/write access
-
-#### Scenario: Rules use uaccess tag
-
-- **WHEN** udev rules are evaluated
-- **THEN** rules set `TAG+="uaccess"` for systemd-logind integration
+- **WHEN** either Kinect V2 USB device (PID 0x02c4 or 0x02d8) is connected and a seat user is active
+- **THEN** that user can read and write the device node, and no other unprivileged user can
 
 ### Requirement: systemd user unit is installed
 
