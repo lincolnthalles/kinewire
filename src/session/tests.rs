@@ -453,7 +453,7 @@ async fn daemon_standby_wake_and_shutdown_through_both_loops() {
     let clients_active = Arc::new(AtomicBool::new(true));
     let shutdown = Arc::new(AtomicBool::new(false));
     let config = SessionConfig {
-        idle_timeout: Duration::from_millis(200),
+        idle_timeout: Duration::from_secs(1),
         control_tick: Duration::from_millis(5),
         reconnect_delay: Duration::from_millis(10),
     };
@@ -476,12 +476,13 @@ async fn daemon_standby_wake_and_shutdown_through_both_loops() {
     })
     .await;
 
-    // AND demand returns before the idle timeout. Waiting past roughly
-    // sixty polls (~300ms at a 5ms tick) outlasts the original 200ms
-    // deadline, so a broken cancel would have entered standby by now.
+    // AND demand returns well before the idle timeout. Waiting past
+    // roughly 220 polls (~1.1s at a 5ms tick) outlasts the 1s deadline,
+    // so a broken cancel would have entered standby by now, while the
+    // remaining margin keeps a runtime stall from expiring the timer.
     clients_active.store(true, Ordering::SeqCst);
     wait_until(&state, "demand polls after cancel", |fake| {
-        fake.demand_polls >= polls_at_start + 60
+        fake.demand_polls >= polls_at_start + 220
     })
     .await;
 
