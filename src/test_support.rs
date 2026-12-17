@@ -13,20 +13,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
-pub(crate) const START_CALLS: [&str; 8] = [
+pub(crate) const START_CALLS: [&str; 6] = [
     "video_transfer_function(true)",
     "status_led(true)",
     "stop_color",
-    "stop_depth",
     "start_color",
     "ir_interface(true)",
-    "start_depth",
     "start_color_loop",
 ];
 
-pub(crate) const STOP_CALLS: [&str; 5] = [
+pub(crate) const STOP_CALLS: [&str; 4] = [
     "stop_color",
-    "stop_depth",
     "status_led(false)",
     "ir_interface(false)",
     "video_transfer_function(false)",
@@ -96,10 +93,6 @@ impl ColorDevice for FakeColorDevice {
         result
     }
 
-    async fn stop_depth(&mut self) -> Result<()> {
-        self.record("stop_depth")
-    }
-
     async fn start_color(&mut self) -> Result<()> {
         self.record("start_color")
     }
@@ -110,10 +103,6 @@ impl ColorDevice for FakeColorDevice {
         } else {
             "ir_interface(false)"
         })
-    }
-
-    async fn start_depth(&mut self) -> Result<()> {
-        self.record("start_depth")
     }
 
     fn start_color_loop(&self) -> Result<ColorLoop> {

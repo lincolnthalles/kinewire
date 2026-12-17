@@ -325,18 +325,6 @@ impl KinectDevice {
         Ok(())
     }
 
-    /// Start the depth stream on endpoint 0x84 (isochronous).
-    pub async fn start_depth(&mut self) -> Result<()> {
-        Ok(())
-        // self.commands.send(KCMD_START_DEPTH, &[], 0).await?;
-    }
-
-    /// Stop the depth stream.
-    pub async fn stop_depth(&mut self) -> Result<()> {
-        self.commands.send(KCMD_STOP_DEPTH, &[], 0).await?;
-        Ok(())
-    }
-
     /// Spin up the async color bulk-read loop.
     ///
     /// Returns a bounded receiver of complete JPEG frames. Parsing is done in

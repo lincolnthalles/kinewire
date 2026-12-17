@@ -14,7 +14,7 @@ The daemon MUST discover Kinect V2 devices by VID/PID and claim the control/colo
 
 - **WHEN** the daemon starts a device session
 - **THEN** it locates `0x045e:0x02d8` or `0x045e:0x02c4`
-- **AND THEN** it opens the device and claims interface `0` (control/color) and `1` (depth).
+- **AND THEN** it opens the device and claims interface `0` (control/color) and `1` (depth). It uses interface `1` to control the IR alt setting.
 
 ### Requirement USB-2: USB3 Link Initialization Sequence
 
@@ -58,7 +58,6 @@ The daemon MUST control Kinect streaming state during a session: video transfer 
 - **WHEN** a session starts
 - **THEN** video transfer function is enabled
 - **AND THEN** the status LED is enabled when the device accepts it.
-- **WHEN** depth starts
-- **THEN** IR interface alt setting is `1`.
+- **AND THEN** IR interface alt setting is `1`.
 - **WHEN** the session stops
 - **THEN** streaming stops and IR alt setting, video transfer function, and status LED are disabled.

@@ -21,13 +21,11 @@ pub trait ColorDevice: Send {
     ) -> impl Future<Output = Result<()>> + Send;
     fn set_status_led(&mut self, enabled: bool) -> impl Future<Output = Result<()>> + Send;
     fn stop_color(&mut self) -> impl Future<Output = Result<()>> + Send;
-    fn stop_depth(&mut self) -> impl Future<Output = Result<()>> + Send;
     fn start_color(&mut self) -> impl Future<Output = Result<()>> + Send;
     fn set_ir_interface_enabled(
         &mut self,
         enabled: bool,
     ) -> impl Future<Output = Result<()>> + Send;
-    fn start_depth(&mut self) -> impl Future<Output = Result<()>> + Send;
     fn start_color_loop(&self) -> Result<ColorLoop>;
     fn read_calibration(&mut self) -> impl Future<Output = Result<Calibration>> + Send;
 }
@@ -81,7 +79,6 @@ impl<D: ColorDevice> ColorStream<D> {
         }
 
         device.stop_color().await.ok();
-        device.stop_depth().await.ok();
 
         device
             .start_color()
@@ -96,13 +93,6 @@ impl<D: ColorDevice> ColorStream<D> {
             .context("Failed to enable IR interface")?;
         started.ir_enabled = true;
         tracing::info!("IR interface alt setting enabled (alt=1)");
-
-        device
-            .start_depth()
-            .await
-            .context("Failed to start depth stream")?;
-        started.depth_started = true;
-        tracing::info!("Depth stream started");
 
         device
             .start_color_loop()
@@ -128,13 +118,6 @@ impl<D: ColorDevice> ColorStream<D> {
                 .stop_color()
                 .await
                 .context("Failed to stop color stream"),
-        );
-        note_error(
-            &mut first_error,
-            self.device
-                .stop_depth()
-                .await
-                .context("Failed to stop depth stream"),
         );
         note_error(
             &mut first_error,
@@ -181,15 +164,9 @@ struct Started {
     transfer_enabled: bool,
     color_started: bool,
     ir_enabled: bool,
-    depth_started: bool,
 }
 
 async fn rollback<D: ColorDevice>(device: &mut D, started: Started) {
-    if started.depth_started
-        && let Err(error) = device.stop_depth().await
-    {
-        tracing::warn!("Rollback stop depth failed: {error}");
-    }
     if started.ir_enabled
         && let Err(error) = device.set_ir_interface_enabled(false).await
     {
@@ -268,20 +245,12 @@ impl ColorDevice for KinectDevice {
         KinectDevice::stop_color(self).await
     }
 
-    async fn stop_depth(&mut self) -> Result<()> {
-        KinectDevice::stop_depth(self).await
-    }
-
     async fn start_color(&mut self) -> Result<()> {
         KinectDevice::start_color(self).await
     }
 
     async fn set_ir_interface_enabled(&mut self, enabled: bool) -> Result<()> {
         KinectDevice::set_ir_interface_enabled(self, enabled).await
-    }
-
-    async fn start_depth(&mut self) -> Result<()> {
-        KinectDevice::start_depth(self).await
     }
 
     fn start_color_loop(&self) -> Result<ColorLoop> {

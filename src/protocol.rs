@@ -6,8 +6,6 @@ pub const RESPONSE_MAGIC: u32 = 0x0A6FE000;
 pub const KCMD_READ_DATA_PAGE: u32 = 0x22;
 pub const KCMD_SET_STREAMING: u32 = 0x2B;
 pub const KCMD_LED_SETTING: u32 = 0x4B;
-pub const KCMD_START_DEPTH: u32 = 0x09;
-pub const KCMD_STOP_DEPTH: u32 = 0x0A;
 
 pub const START_CMD: u32 = 0x01;
 pub const STOP_CMD: u32 = 0x00;
