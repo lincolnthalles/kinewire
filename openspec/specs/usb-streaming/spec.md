@@ -2,13 +2,13 @@
 
 ## Purpose
 
-Define the color stream lifecycle: ordered start and stop, rollback of a failed start, cleanup on every exit path, and keeping ingest running through decode failures.
+Define the color stream lifecycle: ordered start and stop, rollback of a failed start, cleanup on every exit path, and keeping ingest running through decode failures. Only color streaming is implemented; depth streaming is not implemented.
 
 ## Requirements
 
 ### Requirement: Color stream lifecycle
 
-The daemon SHALL own the color stream lifecycle in one place: start enables the video transfer function, starts color then depth streaming, and starts frame ingest; stop halts frame ingest and attempts every teardown step. Device transfer state and interface settings are managed by usb-transfer (see usb-transfer).
+The daemon SHALL own the color stream lifecycle in one place: start starts color streaming and frame ingest; stop halts frame ingest and attempts every teardown step. Device transfer state and interface settings are managed by usb-transfer (see usb-transfer).
 
 #### Scenario: Streaming starts and stops
 

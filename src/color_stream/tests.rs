@@ -48,7 +48,6 @@ async fn start_rolls_back_completed_steps_when_a_step_fails() {
             "video_transfer_function(true)",
             "status_led(true)",
             "stop_color",
-            "stop_depth",
             "start_color",
             "status_led(false)",
             "video_transfer_function(false)",
@@ -59,7 +58,7 @@ async fn start_rolls_back_completed_steps_when_a_step_fails() {
 #[tokio::test]
 async fn start_rolls_back_completed_steps_for_later_step_failures() {
     // GIVEN
-    let cases: [(&'static str, &str, &[&str]); 3] = [
+    let cases: [(&'static str, &str, &[&str]); 2] = [
         (
             "ir_interface(true)",
             "Failed to enable IR interface",
@@ -67,26 +66,8 @@ async fn start_rolls_back_completed_steps_for_later_step_failures() {
                 "video_transfer_function(true)",
                 "status_led(true)",
                 "stop_color",
-                "stop_depth",
                 "start_color",
                 "ir_interface(true)",
-                "stop_color",
-                "status_led(false)",
-                "video_transfer_function(false)",
-            ],
-        ),
-        (
-            "start_depth",
-            "Failed to start depth stream",
-            &[
-                "video_transfer_function(true)",
-                "status_led(true)",
-                "stop_color",
-                "stop_depth",
-                "start_color",
-                "ir_interface(true)",
-                "start_depth",
-                "ir_interface(false)",
                 "stop_color",
                 "status_led(false)",
                 "video_transfer_function(false)",
@@ -99,12 +80,9 @@ async fn start_rolls_back_completed_steps_for_later_step_failures() {
                 "video_transfer_function(true)",
                 "status_led(true)",
                 "stop_color",
-                "stop_depth",
                 "start_color",
                 "ir_interface(true)",
-                "start_depth",
                 "start_color_loop",
-                "stop_depth",
                 "ir_interface(false)",
                 "stop_color",
                 "status_led(false)",
@@ -140,7 +118,7 @@ async fn stop_attempts_every_step_and_returns_the_first_error() {
     let stream = ColorStream::start(FakeColorDevice::new(Arc::clone(&state)))
         .await
         .expect("start");
-    state.lock().expect("fake state lock").fail_once = vec!["stop_color", "stop_depth"];
+    state.lock().expect("fake state lock").fail_once = vec!["stop_color", "status_led(false)"];
 
     // WHEN
     let result = stream.stop().await;
