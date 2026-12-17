@@ -448,7 +448,7 @@ async fn daemon_standby_wake_and_shutdown_through_both_loops() {
     let state = fake_state();
     {
         let mut fake = state.lock().expect("fake state lock");
-        fake.hold_frame_channel = true;
+        fake.park_source = true;
     }
     let clients_active = Arc::new(AtomicBool::new(true));
     let shutdown = Arc::new(AtomicBool::new(false));

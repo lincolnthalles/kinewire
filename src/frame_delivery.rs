@@ -1,0 +1,232 @@
+//! Color frame delivery: packet parsing, bounded handoffs, and freshness.
+//!
+//! This module owns the rule for which complete JPEG frame survives when
+//! producers outrun consumers: each handoff retains at most
+//! `FRAME_QUEUE_DEPTH` frames, and pushing into a full handoff evicts the
+//! oldest queued frame instead of dropping the incoming frame. USB ingest
+//! and PipeWire are adapters at the seams: a [`PacketSource`] feeds raw
+//! packets in, and the PipeWire consumer takes the latest queued frame out.
+
+use crate::parser::color::ColorParser;
+use std::collections::VecDeque;
+use std::future::Future;
+use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+/// Frames retained at each delivery handoff before the oldest is evicted.
+pub(crate) const FRAME_QUEUE_DEPTH: usize = 4;
+
+/// Producer of raw color USB packets for [`ColorLoop::spawn`].
+///
+/// The production adapter reads bulk completions from the Kinect color
+/// endpoint; tests feed fake packets through the same ingest path.
+pub trait PacketSource: Send {
+    fn next_packet(&mut self) -> impl Future<Output = Option<Vec<u8>>> + Send;
+}
+
+/// Create a bounded frame handoff pair. See the module docs for the
+/// freshness rule both ends share.
+pub fn channel() -> (FrameSender, FrameReceiver) {
+    let shared = Arc::new(Shared::new());
+    let changed = shared.changed.subscribe();
+    (
+        FrameSender {
+            shared: Arc::clone(&shared),
+        },
+        FrameReceiver { shared, changed },
+    )
+}
+
+struct Shared {
+    state: Mutex<QueueState>,
+    changed: watch::Sender<u64>,
+}
+
+struct QueueState {
+    frames: VecDeque<Vec<u8>>,
+    sender_alive: bool,
+    receiver_alive: bool,
+}
+
+impl Shared {
+    fn new() -> Self {
+        let (changed, _) = watch::channel(0);
+        Self {
+            state: Mutex::new(QueueState {
+                frames: VecDeque::new(),
+                sender_alive: true,
+                receiver_alive: true,
+            }),
+            changed,
+        }
+    }
+
+    fn lock_state(&self) -> MutexGuard<'_, QueueState> {
+        match self.state.lock() {
+            Ok(state) => state,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    fn signal(&self) {
+        self.changed
+            .send_modify(|version| *version = version.wrapping_add(1));
+    }
+}
+
+/// Sending end of a bounded frame handoff.
+///
+/// [`push`](FrameSender::push) never blocks: while a receiver is alive,
+/// pushing into a full handoff evicts the oldest queued frame so the
+/// newest frame is kept; with no receiver, pushed frames are discarded.
+pub struct FrameSender {
+    shared: Arc<Shared>,
+}
+
+impl FrameSender {
+    pub fn push(&self, frame: Vec<u8>) {
+        let mut evicted = false;
+        {
+            let mut state = self.shared.lock_state();
+            if !state.receiver_alive {
+                return;
+            }
+            while state.frames.len() >= FRAME_QUEUE_DEPTH {
+                state.frames.pop_front();
+                evicted = true;
+            }
+            state.frames.push_back(frame);
+        }
+        if evicted {
+            tracing::debug!("Frame queue full — evicting oldest frame");
+        }
+        self.shared.signal();
+    }
+
+    pub fn clear(&self) {
+        {
+            let mut state = self.shared.lock_state();
+            state.frames.clear();
+        }
+        self.shared.signal();
+    }
+}
+
+impl Drop for FrameSender {
+    fn drop(&mut self) {
+        self.shared.lock_state().sender_alive = false;
+        self.shared.signal();
+    }
+}
+
+/// Receiving end of a bounded frame handoff.
+pub struct FrameReceiver {
+    shared: Arc<Shared>,
+    changed: watch::Receiver<u64>,
+}
+
+impl FrameReceiver {
+    /// Receive the oldest queued frame, waiting for the next push when the
+    /// handoff is empty. Returns `None` once the sender is gone and the
+    /// queued frames are drained.
+    pub async fn recv(&mut self) -> Option<Vec<u8>> {
+        loop {
+            let observed_version = *self.changed.borrow();
+            {
+                let mut state = self.shared.lock_state();
+                if let Some(frame) = state.frames.pop_front() {
+                    return Some(frame);
+                }
+                if !state.sender_alive {
+                    return None;
+                }
+            }
+            let _ = self
+                .changed
+                .wait_for(|version| *version != observed_version)
+                .await;
+        }
+    }
+
+    /// Remove and return the newest queued frame, discarding every older
+    /// queued frame.
+    pub fn take_latest(&mut self) -> Option<Vec<u8>> {
+        let mut state = self.shared.lock_state();
+        let latest = state.frames.pop_back();
+        state.frames.clear();
+        latest
+    }
+}
+
+impl Drop for FrameReceiver {
+    fn drop(&mut self) {
+        self.shared.lock_state().receiver_alive = false;
+    }
+}
+
+/// Running color ingest loop over a [`PacketSource`].
+///
+/// Packets are parsed and complete frames enter the first delivery handoff.
+/// Stopping aborts the ingest task; dropping the loop does the same. When
+/// the packet source ends, queued frames drain and then
+/// [`recv`](ColorLoop::recv) returns `None`.
+pub struct ColorLoop {
+    receiver: FrameReceiver,
+    task: JoinHandle<()>,
+}
+
+impl ColorLoop {
+    pub fn spawn<S: PacketSource + 'static>(mut source: S) -> Self {
+        let (sender, receiver) = channel();
+
+        let task = tokio::spawn(async move {
+            let mut ingest = FrameIngest::new(sender);
+
+            while let Some(packet) = source.next_packet().await {
+                ingest.push_packet(&packet);
+            }
+        });
+
+        Self { receiver, task }
+    }
+
+    pub async fn recv(&mut self) -> Option<Vec<u8>> {
+        self.receiver.recv().await
+    }
+
+    pub fn stop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Drop for ColorLoop {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// Parses raw packets from one packet source into complete frames offered
+/// to a frame handoff.
+struct FrameIngest {
+    parser: ColorParser,
+    sender: FrameSender,
+}
+
+impl FrameIngest {
+    fn new(sender: FrameSender) -> Self {
+        Self {
+            parser: ColorParser::new(),
+            sender,
+        }
+    }
+
+    fn push_packet(&mut self, packet: &[u8]) {
+        if let Some(frame) = self.parser.push(packet) {
+            self.sender.push(frame);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

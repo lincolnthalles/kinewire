@@ -5,6 +5,7 @@ use tracing::info;
 pub mod calibration;
 pub mod cli;
 pub mod color_stream;
+pub mod frame_delivery;
 pub mod parser;
 pub mod pipewire;
 pub mod protocol;

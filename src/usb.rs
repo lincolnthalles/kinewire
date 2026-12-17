@@ -1,22 +1,19 @@
 //! USB communication with Kinect 2.
 //!
 //! Device discovery, link initialization, domain commands, and the
-//! color frame loop live here; the command exchange itself lives in
+//! color packet source live here; packet parsing and frame delivery
+//! live in `frame_delivery`, and the command exchange itself lives in
 //! the [`transport`] submodule.
 
 mod transport;
 
 use crate::calibration::{Calibration, parse_color_param, parse_depth_param};
-use crate::parser::color::ColorParser;
+use crate::frame_delivery::{ColorLoop, PacketSource};
 use crate::protocol::*;
 use anyhow::{Context, Result};
 use nusb::DeviceInfo;
 use nusb::transfer::{Buffer, Bulk, ControlOut, ControlType, In, Recipient};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
 use transport::{CommandTransport, NusbCommandIoFactory};
 
 const KINECT_VID: u16 = 0x045e;
@@ -29,39 +26,59 @@ const COLOR_BULK_SIZE: usize = 0x8000;
 // Number of concurrent in-flight USB read requests to queue for color.
 const COLOR_QUEUE_DEPTH: usize = 16;
 
-// Bounded frame queue depth — backpressure point before dropping frames.
-pub const FRAME_QUEUE_DEPTH: usize = 4;
-
-pub struct ColorLoop {
-    rx: mpsc::Receiver<Vec<u8>>,
-    stop: Arc<AtomicBool>,
-    task: JoinHandle<()>,
+/// Packet source adapter reading bulk completions from color endpoint 0x83.
+struct UsbColorPacketSource {
+    intf_color: nusb::Interface,
+    endpoint: Option<nusb::Endpoint<Bulk, In>>,
 }
 
-impl ColorLoop {
-    #[cfg(test)]
-    pub(crate) fn from_parts(rx: mpsc::Receiver<Vec<u8>>) -> Self {
+impl UsbColorPacketSource {
+    fn new(intf_color: nusb::Interface) -> Self {
         Self {
-            rx,
-            stop: Arc::new(AtomicBool::new(false)),
-            task: tokio::spawn(async {}),
+            intf_color,
+            endpoint: None,
         }
     }
 
-    pub async fn recv(&mut self) -> Option<Vec<u8>> {
-        self.rx.recv().await
-    }
-
-    pub fn stop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        self.task.abort();
+    fn endpoint(&mut self) -> Option<&mut nusb::Endpoint<Bulk, In>> {
+        if self.endpoint.is_none() {
+            match self.intf_color.endpoint::<Bulk, In>(0x83) {
+                Ok(mut endpoint) => {
+                    tracing::info!("Color loop started (ep 0x83)");
+                    // Pre-queue several read requests for throughput.
+                    for _ in 0..COLOR_QUEUE_DEPTH {
+                        endpoint.submit(Buffer::new(COLOR_BULK_SIZE));
+                    }
+                    self.endpoint = Some(endpoint);
+                }
+                Err(error) => {
+                    tracing::error!("Failed to get color EP 0x83: {}", error);
+                    return None;
+                }
+            }
+        }
+        self.endpoint.as_mut()
     }
 }
 
-impl Drop for ColorLoop {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        self.task.abort();
+impl PacketSource for UsbColorPacketSource {
+    async fn next_packet(&mut self) -> Option<Vec<u8>> {
+        let endpoint = self.endpoint()?;
+
+        loop {
+            let comp = endpoint.next_complete().await;
+            if let Err(error) = &comp.status {
+                tracing::warn!("Color bulk read error: {}", error);
+                // Re-submit on transient errors.
+                endpoint.submit(Buffer::new(COLOR_BULK_SIZE));
+                continue;
+            }
+
+            let data = comp.buffer[..].to_vec();
+            // Re-queue immediately to maintain pipeline depth.
+            endpoint.submit(Buffer::new(COLOR_BULK_SIZE));
+            return Some(data);
+        }
     }
 }
 
@@ -325,63 +342,15 @@ impl KinectDevice {
         Ok(())
     }
 
-    /// Spin up the async color bulk-read loop.
+    /// Spin up the async color bulk-read loop over endpoint 0x83.
     ///
-    /// Returns a bounded receiver of complete JPEG frames. Parsing is done in
-    /// this task so backpressure only ever drops whole frames, never partial USB
-    /// packets.
+    /// Returns a loop of complete JPEG frames. Packet parsing and the
+    /// bounded handoff freshness rule live in frame delivery; this adapter
+    /// only supplies raw packets.
     pub fn start_color_loop(&self) -> Result<ColorLoop> {
-        let (tx, rx) = mpsc::channel::<Vec<u8>>(FRAME_QUEUE_DEPTH);
-        let intf = self.intf_color.clone();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_task = Arc::clone(&stop);
-
-        let task = tokio::spawn(async move {
-            tracing::info!("Color loop started (ep 0x83)");
-            let ep_result = intf.endpoint::<Bulk, In>(0x83);
-            let mut ep = match ep_result {
-                Ok(ep) => ep,
-                Err(e) => {
-                    tracing::error!("Failed to get color EP 0x83: {}", e);
-                    return;
-                }
-            };
-
-            // Pre-queue several read requests for throughput.
-            for _ in 0..COLOR_QUEUE_DEPTH {
-                ep.submit(Buffer::new(COLOR_BULK_SIZE));
-            }
-
-            let mut parser = ColorParser::new();
-
-            loop {
-                if stop_task.load(Ordering::SeqCst) {
-                    tracing::info!("Color loop stopping on request");
-                    break;
-                }
-
-                let comp = ep.next_complete().await;
-                if let Err(e) = &comp.status {
-                    tracing::warn!("Color bulk read error: {}", e);
-                    // Re-submit on transient errors.
-                    ep.submit(Buffer::new(COLOR_BULK_SIZE));
-                    continue;
-                }
-
-                let data = comp.buffer[..].to_vec();
-                // Re-queue immediately to maintain pipeline depth.
-                ep.submit(Buffer::new(COLOR_BULK_SIZE));
-
-                if let Some(frame) = parser.push(&data) {
-                    // Non-blocking send; if the queue is full, skip this frame (prefer fresh).
-                    if tx.try_send(frame).is_err() {
-                        tracing::debug!("Color frame queue full — dropping frame");
-                    }
-                }
-            }
-        });
-
-        Ok(ColorLoop { rx, stop, task })
+        Ok(ColorLoop::spawn(UsbColorPacketSource::new(
+            self.intf_color.clone(),
+        )))
     }
 
     /// Read factory calibration parameters from the device (color, depth).

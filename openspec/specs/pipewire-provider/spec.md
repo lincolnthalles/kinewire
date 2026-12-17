@@ -46,13 +46,19 @@ The daemon SHALL pace frame delivery at approximately the camera framerate while
 
 ### Requirement PW-5: Backpressure Safety
 
-The daemon MUST avoid unbounded growth when PipeWire is slower than USB ingest. Empty chunks carry no visible frame payload and are used only for backpressure.
+The daemon MUST avoid unbounded growth when PipeWire is slower than USB ingest. When frames arrive faster than they are consumed, the daemon SHALL drop the oldest queued frames and keep the newest complete frame. Empty chunks carry no visible frame payload and are used only for backpressure.
 
 #### Scenario: Consumer Lag
 
 - **WHEN** no free PipeWire buffers or no new frame are available
 - **THEN** the daemon emits an empty chunk or drops stale queued frames
 - **AND THEN** keeps the stream alive without crashing.
+
+#### Scenario: Ingest Outruns Consumption
+
+- **WHEN** USB ingest completes frames faster than PipeWire consumes them
+- **THEN** the oldest queued frames are dropped
+- **AND THEN** the newest queued frame is presented rather than stale queued frames
 
 ### Requirement PW-6: Client Activity State
 
