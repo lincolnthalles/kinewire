@@ -139,7 +139,7 @@ impl ColorDevice for FakeColorDevice {
         let (packets, park, dropped) = {
             let mut state = self.state.lock().expect("fake state lock");
             (
-                state.packets.drain(..).collect(),
+                std::mem::take(&mut state.packets),
                 state.park_source,
                 Arc::clone(&state.source_dropped),
             )

@@ -63,9 +63,7 @@ impl UsbColorPacketSource {
 
 impl PacketSource for UsbColorPacketSource {
     async fn next_packet(&mut self) -> Option<Vec<u8>> {
-        let Some(endpoint) = self.endpoint() else {
-            return None;
-        };
+        let endpoint = self.endpoint()?;
 
         loop {
             let comp = endpoint.next_complete().await;

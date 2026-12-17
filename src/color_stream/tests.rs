@@ -4,7 +4,7 @@ use crate::test_support::{
     expect_error, fake_state, owned,
 };
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
 #[tokio::test]
 async fn start_runs_bringup_in_order_and_stop_runs_teardown_in_order() {

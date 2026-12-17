@@ -183,11 +183,8 @@ impl ColorLoop {
         let task = tokio::spawn(async move {
             let mut ingest = FrameIngest::new(sender);
 
-            loop {
-                match source.next_packet().await {
-                    Some(packet) => ingest.push_packet(&packet),
-                    None => break,
-                }
+            while let Some(packet) = source.next_packet().await {
+                ingest.push_packet(&packet);
             }
         });
 
