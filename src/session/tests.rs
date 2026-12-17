@@ -8,8 +8,10 @@ use crate::test_support::{
     fake_state, owned,
 };
 use anyhow::anyhow;
+use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::Once;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -55,6 +57,78 @@ fn test_config() -> SessionConfig {
         idle_timeout: Duration::from_secs(10),
         control_tick: Duration::from_millis(100),
         reconnect_delay: Duration::from_secs(3),
+    }
+}
+
+thread_local! {
+    static LOG_BUFFER: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+}
+
+struct ThreadLogWriter;
+
+impl std::io::Write for ThreadLogWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        LOG_BUFFER.with(|buffer| {
+            if let Some(buffer) = buffer.borrow_mut().as_mut() {
+                buffer.extend_from_slice(bytes);
+            }
+        });
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+struct ThreadLogWriterFactory;
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for ThreadLogWriterFactory {
+    type Writer = ThreadLogWriter;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        ThreadLogWriter
+    }
+}
+
+struct LogCapture;
+
+impl LogCapture {
+    fn start() -> Self {
+        static INIT: Once = Once::new();
+        INIT.call_once(|| {
+            let subscriber = tracing_subscriber::fmt()
+                .with_writer(ThreadLogWriterFactory)
+                .with_max_level(tracing::Level::INFO)
+                .with_ansi(false)
+                .finish();
+            let _ = tracing::subscriber::set_global_default(subscriber);
+        });
+        LOG_BUFFER.with(|buffer| *buffer.borrow_mut() = Some(Vec::new()));
+        Self
+    }
+
+    fn text(&self) -> String {
+        LOG_BUFFER.with(|buffer| {
+            String::from_utf8(buffer.borrow().clone().unwrap_or_default())
+                .expect("logs are UTF-8")
+        })
+    }
+}
+
+impl Drop for LogCapture {
+    fn drop(&mut self) {
+        LOG_BUFFER.with(|buffer| *buffer.borrow_mut() = None);
+    }
+}
+
+fn assert_logged(logs: &str, expected: &[&str]) {
+    let mut search_from = 0;
+    for message in expected {
+        let Some(offset) = logs[search_from..].find(message) else {
+            panic!("missing log `{message}` in order; logs:\n{logs}");
+        };
+        search_from += offset + message.len();
     }
 }
 
@@ -187,6 +261,51 @@ fn failure_retries_and_resets_to_standby_unless_shutting_down() {
 }
 
 #[tokio::test]
+async fn standby_exit_logs_completion_and_stream_stop() {
+    // GIVEN
+    let state = fake_state();
+    let factory = FakeColorDeviceFactory::new(Arc::clone(&state));
+    let provider = FakeProvider::new(Arc::clone(&state), Arc::new(AtomicBool::new(true)));
+    let mut lifecycle = SessionLifecycle::new(test_config());
+    let stream = open_color_session(&factory).await.expect("open");
+    let capture = LogCapture::start();
+
+    // WHEN
+    let end = lifecycle.finish_standby(stream, &provider, 12).await;
+
+    // THEN
+    assert_eq!(end, SessionEnd::Standby);
+    assert_logged(
+        &capture.text(),
+        &[
+            "No active clients for 10s: entering standby and stopping Kinect streams",
+            "Session complete: 12 JPEG frames.",
+            "Streams stopped",
+        ],
+    );
+}
+
+#[tokio::test]
+async fn shutdown_exit_logs_completion_and_stream_stop() {
+    // GIVEN
+    let state = fake_state();
+    let factory = FakeColorDeviceFactory::new(Arc::clone(&state));
+    let lifecycle = SessionLifecycle::new(test_config());
+    let stream = open_color_session(&factory).await.expect("open");
+    let capture = LogCapture::start();
+
+    // WHEN
+    let end = lifecycle.finish_shutdown(stream, 12).await;
+
+    // THEN
+    assert_eq!(end, SessionEnd::Shutdown);
+    assert_logged(
+        &capture.text(),
+        &["Session complete: 12 JPEG frames.", "Streams stopped"],
+    );
+}
+
+#[tokio::test]
 async fn disconnect_clears_before_stop_and_bails_without_shutdown() {
     // GIVEN
     let state = fake_state();
@@ -195,15 +314,20 @@ async fn disconnect_clears_before_stop_and_bails_without_shutdown() {
     let shutdown = AtomicBool::new(false);
     let lifecycle = SessionLifecycle::new(test_config());
     let stream = open_color_session(&factory).await.expect("open");
+    let capture = LogCapture::start();
 
     // WHEN
     let result = lifecycle
-        .finish_disconnect(stream, &provider, &shutdown)
+        .finish_disconnect(stream, &provider, 7, &shutdown)
         .await;
 
     // THEN
     let error = expect_error(result, "disconnect bails");
     assert!(format!("{error:#}").contains("Color frame channel closed (device disconnected)"));
+    assert_logged(
+        &capture.text(),
+        &["Session complete: 7 JPEG frames.", "Streams stopped"],
+    );
     let calls = calls_of(&state);
     let clear_position = calls
         .iter()
@@ -228,7 +352,7 @@ async fn disconnect_returns_shutdown_when_the_flag_is_set_during_stop() {
 
     // WHEN stop sets the shutdown flag, as a SIGINT arriving mid-teardown would.
     let result = lifecycle
-        .finish_disconnect(stream, &provider, &shutdown)
+        .finish_disconnect(stream, &provider, 0, &shutdown)
         .await;
 
     // THEN the disconnect is reported as shutdown, not as a retryable failure.
