@@ -1,16 +1,23 @@
 //! USB communication with Kinect 2.
+//!
+//! Device discovery, link initialization, domain commands, and the
+//! color frame loop live here; the command exchange itself lives in
+//! the [`transport`] submodule.
+
+mod transport;
 
 use crate::calibration::{Calibration, parse_color_param, parse_depth_param};
 use crate::parser::color::ColorParser;
 use crate::protocol::*;
 use anyhow::{Context, Result};
 use nusb::DeviceInfo;
-use nusb::transfer::{Buffer, Bulk, ControlOut, ControlType, In, Out, Recipient};
+use nusb::transfer::{Buffer, Bulk, ControlOut, ControlType, In, Recipient};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use transport::{CommandTransport, NusbCommandIoFactory};
 
 const KINECT_VID: u16 = 0x045e;
 const KINECT_NUI_SENSOR: u16 = 0x02c4;
@@ -73,10 +80,10 @@ pub async fn find_kinect() -> Result<DeviceInfo> {
 }
 
 pub struct KinectDevice {
-    pub device: nusb::Device,
-    pub intf_color: nusb::Interface,
-    pub intf_depth: nusb::Interface,
-    pub cmdseq: u32,
+    device: nusb::Device,
+    intf_color: nusb::Interface,
+    intf_depth: nusb::Interface,
+    commands: CommandTransport<NusbCommandIoFactory>,
 }
 
 const USB_REQ_SET_FEATURE: u8 = 0x03;
@@ -142,11 +149,14 @@ impl KinectDevice {
             .await
             .context("Failed to claim interface 1 (Depth)")?;
 
+        let intf_color_ = intf_color.clone();
+        let commands = CommandTransport::new(NusbCommandIoFactory::new(intf_color_));
+
         let mut kinect = Self {
             device,
             intf_color,
             intf_depth,
-            cmdseq: 0,
+            commands,
         };
 
         kinect
@@ -285,7 +295,8 @@ impl KinectDevice {
         let p2 = 0u32; // IntervalInMs
         let p3 = 0u32; // Reserved
 
-        self.send_cmd_with_seq(KCMD_LED_SETTING, &[p0, p1, p2, p3], 0, Some(0))
+        self.commands
+            .send_fixed_seq(KCMD_LED_SETTING, &[p0, p1, p2, p3], 0, 0)
             .await
             .with_context(|| {
                 if enabled {
@@ -298,161 +309,31 @@ impl KinectDevice {
         Ok(())
     }
 
-    /// Send a command to the device using the control bulk endpoints (0x02 OUT / 0x81 IN).
-    ///
-    /// The Kinect V2 on Linux `usbfs` does not ACK Bulk OUT transfers; the host controller
-    /// marks them as a stall/timeout. We catch and ignore this timeout because the hardware
-    /// actually receives and executes the command—confirmed via C `libusb` reproducer.
-    pub async fn send_cmd(
-        &mut self,
-        cmd: u32,
-        params: &[u32],
-        reply_len: usize,
-    ) -> Result<Vec<u8>> {
-        self.send_cmd_with_seq(cmd, params, reply_len, None).await
-    }
-
-    async fn send_cmd_with_seq(
-        &mut self,
-        cmd: u32,
-        params: &[u32],
-        reply_len: usize,
-        forced_seq: Option<u32>,
-    ) -> Result<Vec<u8>> {
-        let mut req = PktRequest {
-            cmd,
-            ..Default::default()
-        };
-        let seq = forced_seq.unwrap_or(self.cmdseq);
-        req.cmdseq = seq;
-        if forced_seq.is_none() {
-            self.cmdseq = self.cmdseq.wrapping_add(1);
-        }
-        req.reply_len = reply_len as u32;
-        for (i, &p) in params.iter().enumerate() {
-            if i < 8 {
-                req.param[i] = p;
-            }
-        }
-
-        let mut ep_out = self
-            .intf_color
-            .endpoint::<Bulk, Out>(0x02)
-            .context("Failed to get OUT ep 0x02")?;
-        let mut ep_in = self
-            .intf_color
-            .endpoint::<Bulk, In>(0x81)
-            .context("Failed to get IN ep 0x81")?;
-
-        let len = std::mem::size_of::<PktRequest>() - (8 * 4) + (params.len() * 4);
-        let req_bytes = &req.to_bytes()[..len];
-
-        tracing::debug!(
-            "[OUT 0x02] seq={} cmd={:#x} len={} bytes={:02x?}",
-            req.cmdseq,
-            req.cmd,
-            req_bytes.len(),
-            req_bytes
-        );
-
-        ep_out.submit(req_bytes.to_vec().into());
-
-        // 100 ms is enough to receive a normal ACK; if the transfer times out we
-        // proceed anyway because the hardware ignores the usbfs OUT ACK mechanism.
-        let res_out =
-            tokio::time::timeout(Duration::from_millis(100), ep_out.next_complete()).await;
-        match &res_out {
-            Ok(comp) => tracing::debug!("[OUT 0x02] ack status={:?}", comp.status),
-            Err(_) => tracing::debug!("[OUT 0x02] timeout (expected on usbfs) — continuing"),
-        }
-
-        // Completion packet — 16 bytes on the wire; arrives BEFORE the reply data.
-        // SuperSpeed wMaxPacketSize on ep 0x81 is 1024 bytes.
-        ep_in.submit(Buffer::new(1024));
-        let comp_res = tokio::time::timeout(Duration::from_millis(5000), ep_in.next_complete())
-            .await
-            .context("Timeout reading command completion")?;
-
-        tracing::debug!(
-            "[IN 0x81] completion status={:?} len={} data={:02x?}",
-            comp_res.status,
-            comp_res.buffer.len(),
-            &comp_res.buffer[..]
-        );
-        comp_res
-            .status
-            .context("Failed to read command completion")?;
-
-        let comp_data = comp_res.buffer;
-        if comp_data.len() >= 8 {
-            let magic = u32::from_le_bytes(comp_data[0..4].try_into().unwrap());
-            let dev_seq = u32::from_le_bytes(comp_data[4..8].try_into().unwrap());
-            if magic != RESPONSE_MAGIC {
-                anyhow::bail!("Bad completion magic: {:#010x}", magic);
-            }
-            if forced_seq.is_none() {
-                // The device echoes back the cmdseq sent in the request. If the device
-                // has residual state across reconnects, the echoed value may differ from
-                // what we expect. We re-sync our counter and warn rather than hard-fail.
-                let expected_seq = self.cmdseq - 1;
-                if dev_seq != expected_seq {
-                    tracing::warn!(
-                        "cmdseq mismatch: device echoed {} but expected {}; re-syncing",
-                        dev_seq,
-                        expected_seq
-                    );
-                    self.cmdseq = dev_seq.wrapping_add(1);
-                }
-            }
-            tracing::debug!("[SUCCESS] cmd={:#x} seq={}", cmd, dev_seq);
-        } else {
-            anyhow::bail!("Completion packet too short: {} bytes", comp_data.len());
-        }
-
-        let mut reply = Vec::new();
-        if reply_len > 0 {
-            // SuperSpeed wMaxPacketSize on ep 0x81 is 1024 bytes; submitting a buffer
-            // smaller than that produces InvalidArgument. Round up and slice afterwards.
-            let buf_size = reply_len.div_ceil(1024) * 1024;
-            ep_in.submit(Buffer::new(buf_size));
-            let res_in =
-                tokio::time::timeout(Duration::from_millis(5000), ep_in.next_complete())
-                    .await
-                    .context("Timeout reading command reply")?;
-            tracing::debug!(
-                "[IN 0x81] reply status={:?} len={}",
-                res_in.status,
-                res_in.buffer.len()
-            );
-            res_in.status.context("Failed to read command reply")?;
-            let actual = res_in.buffer.len().min(reply_len);
-            reply = res_in.buffer[..actual].to_vec();
-        }
-
-        Ok(reply)
-    }
-
     /// Start the JPEG color stream on endpoint 0x83.
     pub async fn start_color(&mut self) -> Result<()> {
-        self.send_cmd(KCMD_SET_STREAMING, &[START_CMD], 0).await?;
+        self.commands
+            .send(KCMD_SET_STREAMING, &[START_CMD], 0)
+            .await?;
         Ok(())
     }
 
     /// Stop the color stream.
     pub async fn stop_color(&mut self) -> Result<()> {
-        self.send_cmd(KCMD_SET_STREAMING, &[STOP_CMD], 0).await?;
+        self.commands
+            .send(KCMD_SET_STREAMING, &[STOP_CMD], 0)
+            .await?;
         Ok(())
     }
 
     /// Start the depth stream on endpoint 0x84 (isochronous).
     pub async fn start_depth(&mut self) -> Result<()> {
         Ok(())
-        // self.send_cmd(KCMD_START_DEPTH, &[], 0).await?;
+        // self.commands.send(KCMD_START_DEPTH, &[], 0).await?;
     }
 
     /// Stop the depth stream.
     pub async fn stop_depth(&mut self) -> Result<()> {
-        self.send_cmd(KCMD_STOP_DEPTH, &[], 0).await?;
+        self.commands.send(KCMD_STOP_DEPTH, &[], 0).await?;
         Ok(())
     }
 
@@ -527,13 +408,15 @@ impl KinectDevice {
 
         tracing::info!("Reading color calibration page (0x04)…");
         let color_buf = self
-            .send_cmd(KCMD_READ_DATA_PAGE, &[0x04], color_size)
+            .commands
+            .send(KCMD_READ_DATA_PAGE, &[0x04], color_size)
             .await
             .context("Failed to read color camera params")?;
 
         tracing::info!("Reading depth calibration page (0x03)…");
         let depth_buf = self
-            .send_cmd(KCMD_READ_DATA_PAGE, &[0x03], depth_size)
+            .commands
+            .send(KCMD_READ_DATA_PAGE, &[0x03], depth_size)
             .await
             .context("Failed to read depth camera params")?;
 
