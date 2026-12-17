@@ -10,6 +10,7 @@ pub const KCMD_LED_SETTING: u32 = 0x4B;
 pub const START_CMD: u32 = 0x01;
 pub const STOP_CMD: u32 = 0x00;
 
+#[repr(C)]
 pub struct PktRequest {
     pub magic: u32,
     pub cmdseq: u32,
@@ -18,6 +19,10 @@ pub struct PktRequest {
     pub reserved0: u32,
     pub param: [u32; 8],
 }
+
+// `to_bytes` serializes 13 `u32` fields to 52 bytes; with `#[repr(C)]`
+// and every field `u32`, the struct layout must stay 52 bytes wide too.
+const _: () = assert!(std::mem::size_of::<PktRequest>() == 52);
 
 impl Default for PktRequest {
     fn default() -> Self {
