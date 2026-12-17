@@ -126,6 +126,15 @@ impl SessionLifecycle {
         }
     }
 
+    async fn stop_stream<D: ColorDevice>(stream: ColorStream<D>, failure_context: &str) {
+        match stream.stop().await {
+            Ok(()) => tracing::info!("Streams stopped"),
+            Err(error) => {
+                tracing::warn!("Failed to stop color stream {failure_context}: {error}")
+            }
+        }
+    }
+
     pub(crate) async fn finish_standby<D: ColorDevice, P: FrameProvider>(
         &mut self,
         stream: ColorStream<D>,
@@ -138,12 +147,7 @@ impl SessionLifecycle {
         );
         tracing::info!("Session complete: {} JPEG frames.", frames_completed);
         provider.clear_frame_buffer();
-        match stream.stop().await {
-            Ok(()) => tracing::info!("Streams stopped"),
-            Err(error) => {
-                tracing::warn!("Failed to stop color stream on standby: {error}")
-            }
-        }
+        Self::stop_stream(stream, "on standby").await;
         self.state = SessionState::Standby;
         SessionEnd::Standby
     }
@@ -154,12 +158,7 @@ impl SessionLifecycle {
         frames_completed: u64,
     ) -> SessionEnd {
         tracing::info!("Session complete: {} JPEG frames.", frames_completed);
-        match stream.stop().await {
-            Ok(()) => tracing::info!("Streams stopped"),
-            Err(error) => {
-                tracing::warn!("Failed to stop color stream during shutdown: {error}")
-            }
-        }
+        Self::stop_stream(stream, "during shutdown").await;
         SessionEnd::Shutdown
     }
 
@@ -167,12 +166,12 @@ impl SessionLifecycle {
         &self,
         stream: ColorStream<D>,
         provider: &P,
+        frames_completed: u64,
         shutdown: &AtomicBool,
     ) -> Result<SessionEnd> {
+        tracing::info!("Session complete: {} JPEG frames.", frames_completed);
         provider.clear_frame_buffer();
-        if let Err(error) = stream.stop().await {
-            tracing::warn!("Failed to stop color stream after disconnect: {error}");
-        }
+        Self::stop_stream(stream, "after disconnect").await;
         if shutdown.load(Ordering::SeqCst) {
             return Ok(SessionEnd::Shutdown);
         }
@@ -303,7 +302,14 @@ async fn run_color_session<F: ColorDeviceFactory, P: FrameProvider>(
                 match maybe_jpeg {
                     Some(jpeg) => frame_forwarder.process_color_frame(jpeg, provider),
                     None => {
-                        return lifecycle.finish_disconnect(stream, provider, shutdown).await;
+                        return lifecycle
+                            .finish_disconnect(
+                                stream,
+                                provider,
+                                frame_forwarder.frames_completed(),
+                                shutdown,
+                            )
+                            .await;
                     }
                 }
             }

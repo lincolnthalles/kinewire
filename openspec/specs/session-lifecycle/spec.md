@@ -87,6 +87,28 @@ On device disconnect or error the daemon SHALL wait a backoff of 3 seconds befor
 - **THEN** the daemon logs `Device session ended: <reason>. Retrying in <n>s…`
 - **AND THEN** it waits the backoff and retries
 
+### Requirement: Every session exit logs completion and stream teardown
+
+Leaving an active color session SHALL log `Session complete: <n> JPEG frames.` before stopping Kinect streams, and SHALL log `Streams stopped` when stopping succeeds, regardless of whether the exit is standby, shutdown, or disconnect.
+
+#### Scenario: Standby exit logs completion
+
+- **WHEN** the daemon enters standby from an active session
+- **THEN** it logs `Session complete: <n> JPEG frames.` before stopping Kinect streams
+- **AND THEN** it logs `Streams stopped` after the stop succeeds
+
+#### Scenario: Shutdown exit logs completion
+
+- **WHEN** the daemon shuts down from an active session
+- **THEN** it logs `Session complete: <n> JPEG frames.` before stopping Kinect streams
+- **AND THEN** it logs `Streams stopped` after the stop succeeds
+
+#### Scenario: Disconnect exit logs completion
+
+- **WHEN** the color frame channel closes during an active session
+- **THEN** it logs `Session complete: <n> JPEG frames.` before stopping Kinect streams
+- **AND THEN** it logs `Streams stopped` after the stop succeeds
+
 ### Requirement: Graceful shutdown on interrupt
 
 On SIGINT the daemon SHALL stop the color session, release device resources, and exit, logging the shutdown.
