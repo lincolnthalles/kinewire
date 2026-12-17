@@ -73,7 +73,7 @@ On entering standby the daemon SHALL stop Kinect streams only after the PipeWire
 
 ### Requirement: Controlled reconnect loop
 
-On device disconnect or error the daemon SHALL wait a backoff of 3 seconds before restarting the streaming pipeline and SHALL log each attempt.
+On device disconnect or error the daemon SHALL wait a backoff of 3 seconds before restarting the streaming pipeline, SHALL log each attempt, and SHALL abort the backoff when shutdown is requested.
 
 #### Scenario: Device disconnects unexpectedly
 
@@ -86,6 +86,11 @@ On device disconnect or error the daemon SHALL wait a backoff of 3 seconds befor
 - **WHEN** reconnecting to the Kinect device after wake fails
 - **THEN** the daemon logs `Device session ended: <reason>. Retrying in <n>s…`
 - **AND THEN** it waits the backoff and retries
+
+#### Scenario: Shutdown during reconnect backoff
+
+- **WHEN** shutdown is requested while the daemon is waiting in a reconnect backoff
+- **THEN** the daemon aborts the remaining backoff and exits promptly without retrying
 
 ### Requirement: Every session exit logs completion and stream teardown
 

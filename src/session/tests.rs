@@ -406,6 +406,43 @@ async fn daemon_retries_after_connect_failure_and_disconnect() {
 }
 
 #[tokio::test]
+async fn daemon_shutdown_interrupts_reconnect_backoff() {
+    // GIVEN the first connect fails and the retry backoff is far longer than
+    // the shutdown poll interval.
+    let state = fake_state();
+    state.lock().expect("fake state lock").connect_failures = 1;
+    let clients_active = Arc::new(AtomicBool::new(true));
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let config = SessionConfig {
+        idle_timeout: Duration::from_secs(4),
+        control_tick: Duration::from_millis(5),
+        reconnect_delay: Duration::from_secs(30),
+    };
+    let handle = spawn_daemon(
+        Arc::clone(&state),
+        clients_active,
+        Arc::clone(&shutdown),
+        config,
+    );
+
+    // WHEN the failed connect enters the backoff and shutdown is requested.
+    wait_until(&state, "failed connect attempt", |fake| {
+        count_call(&fake.calls, "connect") >= 1
+    })
+    .await;
+    shutdown.store(true, Ordering::SeqCst);
+
+    // THEN the daemon exits promptly without waiting out the backoff or retrying.
+    tokio::time::timeout(Duration::from_secs(5), handle)
+        .await
+        .expect("daemon exits without waiting the full reconnect delay")
+        .expect("daemon task")
+        .expect("daemon result");
+    let calls = calls_of(&state);
+    assert_eq!(count_call(&calls, "connect"), 1, "calls={calls:?}");
+}
+
+#[tokio::test]
 async fn daemon_standby_wake_and_shutdown_through_both_loops() {
     // GIVEN
     let state = fake_state();

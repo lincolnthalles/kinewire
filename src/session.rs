@@ -259,12 +259,23 @@ pub async fn run_daemon<F: ColorDeviceFactory, P: FrameProvider>(
             Ok(SessionEnd::Shutdown) => break,
             Err(error) => match lifecycle.failure(&error, shutdown) {
                 FailureOutcome::Shutdown => break,
-                FailureOutcome::Reconnect(delay) => tokio::time::sleep(delay).await,
+                FailureOutcome::Reconnect(delay) => {
+                    tokio::select! {
+                        () = tokio::time::sleep(delay) => {}
+                        () = wait_for_shutdown(shutdown, config.control_tick) => break,
+                    }
+                }
             },
         }
     }
 
     Ok(())
+}
+
+async fn wait_for_shutdown(shutdown: &AtomicBool, poll_interval: Duration) {
+    while !shutdown.load(Ordering::SeqCst) {
+        tokio::time::sleep(poll_interval).await;
+    }
 }
 
 async fn run_color_session<F: ColorDeviceFactory, P: FrameProvider>(
