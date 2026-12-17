@@ -29,8 +29,8 @@ const FIRST_FRAME_VALID_STREAK_REQUIRED: u8 = 3;
 
 /// Color camera node — a PipeWire video source that pushes JPEG frames.
 pub struct ColorSource {
-    /// Sender used by the async USB reader to deliver completed JPEG frames.
-    pub frame_tx: mpsc::SyncSender<Vec<u8>>,
+    /// Sender delivering completed JPEG frames to the PipeWire thread.
+    frame_tx: mpsc::SyncSender<Vec<u8>>,
     /// PipeWire thread handle — kept alive for the lifetime of the source.
     _thread: std::thread::JoinHandle<()>,
     /// Whether any PipeWire client is actively streaming.
@@ -43,8 +43,8 @@ impl ColorSource {
     /// Spawn the PipeWire mainloop thread and create a `video/x-jpeg` Output
     /// stream named `node_name`.
     ///
-    /// Returns the running `ColorSource`. The caller should then feed JPEG
-    /// frames into `frame_tx`.
+    /// Returns the running `ColorSource`, ready to publish frames through
+    /// the `FrameProvider` interface.
     pub fn start(node_name: &str) -> anyhow::Result<Self> {
         let (frame_tx, frame_rx) = mpsc::sync_channel::<Vec<u8>>(FRAME_QUEUE_DEPTH);
         let name = node_name.to_owned();
@@ -74,13 +74,20 @@ impl ColorSource {
             clear_requested,
         })
     }
+}
 
-    pub fn has_active_clients(&self) -> bool {
+impl crate::session::FrameProvider for ColorSource {
+    fn has_active_clients(&self) -> bool {
         self.active_clients.load(Ordering::Acquire)
     }
 
-    pub fn clear_frame_buffer(&self) {
+    fn clear_frame_buffer(&self) {
         self.clear_requested.store(true, Ordering::Release);
+    }
+
+    fn publish_frame(&self, jpeg: Vec<u8>) {
+        // Non-blocking: drop if PipeWire is behind to keep fresh frames flowing.
+        self.frame_tx.try_send(jpeg).ok();
     }
 }
 
