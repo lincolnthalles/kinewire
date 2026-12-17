@@ -45,6 +45,15 @@ impl Default for TransferTimeouts {
     }
 }
 
+/// Outcome of one IN bulk transfer: the received bytes and the
+/// transfer status, mirroring the nusb completion. Implementations
+/// must preserve whatever bytes were received even when the status
+/// is an error, so failed transfers stay diagnosable in the logs.
+pub(crate) struct ReadOutcome {
+    pub(crate) data: Vec<u8>,
+    pub(crate) status: Result<(), TransferError>,
+}
+
 /// Raw bulk transfers for exactly one command exchange.
 ///
 /// The production implementation wraps the nusb OUT and IN endpoints;
@@ -55,10 +64,7 @@ pub(crate) trait CommandIo: Send {
         &mut self,
         request: Vec<u8>,
     ) -> impl Future<Output = Result<(), TransferError>> + Send;
-    fn read(
-        &mut self,
-        buffer_len: usize,
-    ) -> impl Future<Output = Result<Vec<u8>, TransferError>> + Send;
+    fn read(&mut self, buffer_len: usize) -> impl Future<Output = ReadOutcome> + Send;
 }
 
 /// Opens the OUT/IN pair for exactly one exchange.
@@ -75,10 +81,11 @@ pub(crate) trait CommandIoFactory: Send {
 /// Sends Kinect commands over bulk endpoints `0x02`/`0x81`.
 ///
 /// Owns the command sequence counter for one device connection.
-/// Regular commands consume one sequence value each, even when the
-/// exchange fails; over-wide param lists are rejected before a value
-/// is consumed. A fixed-sequence command uses the given value
-/// without advancing the counter or resynchronizing on mismatch.
+/// Regular commands consume one sequence value each once the
+/// exchange is submitted; failures before submission (over-wide
+/// param lists, endpoint open failure) consume none. A
+/// fixed-sequence command uses the given value without advancing
+/// the counter or resynchronizing on mismatch.
 pub(crate) struct CommandTransport<F: CommandIoFactory> {
     factory: F,
     cmdseq: u32,
@@ -146,17 +153,16 @@ impl<F: CommandIoFactory> CommandTransport<F> {
         }
         let sent_seq = fixed_seq.unwrap_or(self.cmdseq);
         req.cmdseq = sent_seq;
-        if fixed_seq.is_none() {
-            self.cmdseq = self.cmdseq.wrapping_add(1);
-        }
         req.reply_len = reply_len as u32;
         for (slot, &param) in req.param.iter_mut().zip(params.iter()) {
             *slot = param;
         }
 
-        let len =
-            std::mem::size_of::<PktRequest>() - (req.param.len() * 4) + (params.len() * 4);
-        let req_bytes = req.to_bytes()[..len].to_vec();
+        // The serialized bytes are the source of truth for the request
+        // length: trailing param slots beyond the params given are cut.
+        let serialized = req.to_bytes();
+        let len = serialized.len() - (req.param.len() - params.len()) * 4;
+        let req_bytes = serialized[..len].to_vec();
 
         tracing::debug!(
             "[OUT 0x02] seq={} cmd={:#x} len={} bytes={:02x?}",
@@ -167,6 +173,14 @@ impl<F: CommandIoFactory> CommandTransport<F> {
         );
 
         let mut io = self.factory.open()?;
+
+        // Consume the sequence value only now that the exchange is
+        // submitted: an endpoint open failure never reached the wire,
+        // so burning a value here would drift the counter against the
+        // device echo until a spurious resync.
+        if fixed_seq.is_none() {
+            self.cmdseq = self.cmdseq.wrapping_add(1);
+        }
         let out_status = tokio::time::timeout(self.timeouts.out, io.write(req_bytes)).await;
         match &out_status {
             Ok(status) => tracing::debug!("[OUT 0x02] ack status={status:?}"),
@@ -177,19 +191,17 @@ impl<F: CommandIoFactory> CommandTransport<F> {
         let comp_res = tokio::time::timeout(self.timeouts.in_, io.read(COMMAND_PACKET_SIZE))
             .await
             .context("Timeout reading command completion")?;
-        let comp_data = match comp_res {
-            Ok(data) => {
-                tracing::debug!(
-                    "[IN 0x81] completion status=Ok(()) len={} data={:02x?}",
-                    data.len(),
-                    data
-                );
-                data
-            }
-            Err(status) => {
-                tracing::debug!("[IN 0x81] completion status=Err({status:?})");
-                return Err(status).context("Failed to read command completion");
-            }
+        let ReadOutcome {
+            data: comp_data,
+            status: comp_status,
+        } = comp_res;
+        tracing::debug!(
+            "[IN 0x81] completion status={comp_status:?} len={} data={comp_data:02x?}",
+            comp_data.len()
+        );
+        let comp_data = match comp_status {
+            Ok(()) => comp_data,
+            Err(status) => return Err(status).context("Failed to read command completion"),
         };
 
         if comp_data.len() >= 8 {
@@ -222,13 +234,12 @@ impl<F: CommandIoFactory> CommandTransport<F> {
             let res_in = tokio::time::timeout(self.timeouts.in_, io.read(buf_size))
                 .await
                 .context("Timeout reading command reply")?;
-            let data = match res_in {
-                Ok(data) => {
-                    tracing::debug!("[IN 0x81] reply status=Ok(()) len={}", data.len());
-                    data
-                }
+            let ReadOutcome { data, status } = res_in;
+            tracing::debug!("[IN 0x81] reply status={status:?} len={}", data.len());
+            let data = match status {
+                Ok(()) => data,
                 Err(status) => {
-                    tracing::debug!("[IN 0x81] reply status=Err({status:?})");
+                    tracing::debug!("[IN 0x81] reply data={data:02x?}");
                     return Err(status).context("Failed to read command reply");
                 }
             };
@@ -279,11 +290,13 @@ impl CommandIo for NusbCommandIo {
         self.out.next_complete().await.status
     }
 
-    async fn read(&mut self, buffer_len: usize) -> std::result::Result<Vec<u8>, TransferError> {
+    async fn read(&mut self, buffer_len: usize) -> ReadOutcome {
         self.in_endpoint.submit(Buffer::new(buffer_len));
         let completion = self.in_endpoint.next_complete().await;
-        completion.status?;
-        Ok(completion.buffer[..].to_vec())
+        ReadOutcome {
+            data: completion.buffer[..].to_vec(),
+            status: completion.status,
+        }
     }
 }
 

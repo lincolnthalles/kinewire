@@ -1,4 +1,4 @@
-use super::{CommandIo, CommandIoFactory, CommandTransport, TransferTimeouts};
+use super::{CommandIo, CommandIoFactory, CommandTransport, ReadOutcome, TransferTimeouts};
 use crate::protocol::{
     KCMD_LED_SETTING, KCMD_SET_STREAMING, PktRequest, RESPONSE_MAGIC, START_CMD,
 };
@@ -10,7 +10,7 @@ use std::time::Duration;
 
 #[derive(Debug, Clone)]
 enum FakeTransfer<T> {
-    Ready(Result<T, TransferError>),
+    Ready(T),
     Pending,
 }
 
@@ -20,8 +20,8 @@ struct FakeState {
     open_error: bool,
     writes: Vec<Vec<u8>>,
     read_lens: Vec<usize>,
-    write_results: VecDeque<FakeTransfer<()>>,
-    read_results: VecDeque<FakeTransfer<Vec<u8>>>,
+    write_results: VecDeque<FakeTransfer<Result<(), TransferError>>>,
+    read_results: VecDeque<FakeTransfer<ReadOutcome>>,
 }
 
 struct FakeCommandIo {
@@ -42,7 +42,7 @@ impl CommandIo for FakeCommandIo {
         }
     }
 
-    async fn read(&mut self, buffer_len: usize) -> std::result::Result<Vec<u8>, TransferError> {
+    async fn read(&mut self, buffer_len: usize) -> ReadOutcome {
         let result = {
             let mut state = self.state.lock().expect("fake state lock");
             state.read_lens.push(buffer_len);
@@ -103,20 +103,32 @@ fn completion_packet(dev_seq: u32) -> Vec<u8> {
     packet
 }
 
-fn script_completion(state: &Arc<Mutex<FakeState>>, dev_seq: u32) {
+fn script_read(state: &Arc<Mutex<FakeState>>, outcome: ReadOutcome) {
     state
         .lock()
         .expect("fake state lock")
         .read_results
-        .push_back(FakeTransfer::Ready(Ok(completion_packet(dev_seq))));
+        .push_back(FakeTransfer::Ready(outcome));
+}
+
+fn script_completion(state: &Arc<Mutex<FakeState>>, dev_seq: u32) {
+    script_read(
+        state,
+        ReadOutcome {
+            data: completion_packet(dev_seq),
+            status: Ok(()),
+        },
+    );
 }
 
 fn script_reply(state: &Arc<Mutex<FakeState>>, data: Vec<u8>) {
-    state
-        .lock()
-        .expect("fake state lock")
-        .read_results
-        .push_back(FakeTransfer::Ready(Ok(data)));
+    script_read(
+        state,
+        ReadOutcome {
+            data,
+            status: Ok(()),
+        },
+    );
 }
 
 fn writes_of(state: &Arc<Mutex<FakeState>>) -> Vec<Vec<u8>> {
@@ -321,23 +333,35 @@ async fn completion_validation_rejects_short_packets_and_bad_magic() {
 }
 
 #[tokio::test]
-async fn completion_transfer_error_fails() {
-    // GIVEN
+async fn completion_transfer_error_fails_despite_preserved_bytes() {
+    // GIVEN a transfer error whose received bytes look like a valid completion
     let state = fake_state();
-    state
-        .lock()
-        .expect("fake state lock")
-        .read_results
-        .push_back(FakeTransfer::Ready(Err(TransferError::Disconnected)));
+    script_read(
+        &state,
+        ReadOutcome {
+            data: completion_packet(0),
+            status: Err(TransferError::Disconnected),
+        },
+    );
     let mut commands = transport(&state);
 
     // WHEN
     let result = commands.send(KCMD_SET_STREAMING, &[], 0).await;
 
-    // THEN
+    // THEN the preserved bytes are not parsed as a successful completion
     let error = expect_error(result, "send fails");
     assert!(format!("{error:#}").contains("Failed to read command completion"));
     assert!(format!("{error:#}").contains("device disconnected"));
+
+    // AND WHEN the next exchange runs
+    script_completion(&state, 1);
+    commands
+        .send(KCMD_SET_STREAMING, &[], 0)
+        .await
+        .expect("next");
+
+    // THEN the submitted exchange consumed sequence 0
+    assert_eq!(cmdseqs_of(&writes_of(&state)), vec![0, 1]);
 }
 
 #[tokio::test]
@@ -441,10 +465,13 @@ async fn reply_reads_round_up_to_packet_size_and_truncate_to_reply_len() {
 #[tokio::test]
 async fn reply_timeout_and_transfer_error_fail() {
     // GIVEN
-    let cases: [(FakeTransfer<Vec<u8>>, &str); 2] = [
+    let cases: [(FakeTransfer<ReadOutcome>, &str); 2] = [
         (FakeTransfer::Pending, "Timeout reading command reply"),
         (
-            FakeTransfer::Ready(Err(TransferError::Fault)),
+            FakeTransfer::Ready(ReadOutcome {
+                data: vec![0xAA; 16],
+                status: Err(TransferError::Fault),
+            }),
             "Failed to read command reply",
         ),
     ];
@@ -471,7 +498,7 @@ async fn reply_timeout_and_transfer_error_fail() {
 }
 
 #[tokio::test]
-async fn endpoint_open_failure_is_fatal() {
+async fn endpoint_open_failure_is_fatal_and_consumes_no_sequence() {
     // GIVEN
     let state = fake_state();
     state.lock().expect("fake state lock").open_error = true;
@@ -487,14 +514,14 @@ async fn endpoint_open_failure_is_fatal() {
 
     // AND WHEN endpoints open again
     state.lock().expect("fake state lock").open_error = false;
-    script_completion(&state, 1);
+    script_completion(&state, 0);
     commands
         .send(KCMD_SET_STREAMING, &[], 0)
         .await
         .expect("next");
 
-    // THEN the failed exchange consumed sequence 0
-    assert_eq!(cmdseqs_of(&writes_of(&state)), vec![1]);
+    // THEN the pre-submission failure consumed no sequence value
+    assert_eq!(cmdseqs_of(&writes_of(&state)), vec![0]);
 }
 
 #[tokio::test]
@@ -516,5 +543,30 @@ async fn send_accepts_exactly_eight_params() {
         ..Default::default()
     }
     .to_bytes();
+    assert_eq!(writes_of(&state), vec![expected_request]);
+}
+
+#[tokio::test]
+async fn send_truncates_param_slots_beyond_the_params_given() {
+    // GIVEN
+    let state = fake_state();
+    script_completion(&state, 0);
+    let mut commands = transport(&state);
+    let params = [START_CMD, 2];
+
+    // WHEN
+    commands
+        .send(KCMD_SET_STREAMING, &params, 0)
+        .await
+        .expect("send");
+
+    // THEN the wire length follows the serialized request, cut after the given params
+    let expected_request = PktRequest {
+        cmd: KCMD_SET_STREAMING,
+        param: [START_CMD, 2, 0, 0, 0, 0, 0, 0],
+        ..Default::default()
+    }
+    .to_bytes()[..28]
+        .to_vec();
     assert_eq!(writes_of(&state), vec![expected_request]);
 }

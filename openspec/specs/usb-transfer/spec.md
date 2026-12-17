@@ -38,6 +38,11 @@ The daemon MUST tolerate Linux usbfs Bulk OUT timeout behavior while still valid
 - **AND THEN** it reads completion on endpoint `0x81`
 - **AND THEN** it validates the response magic (`0x0A6FE000`) before continuing.
 
+#### Scenario: Failed IN Transfer Diagnostics
+
+- **WHEN** an IN transfer on endpoint `0x81` reports an error after receiving bytes
+- **THEN** the daemon logs the received length and completion data before failing the command.
+
 ### Requirement USB-4: Command Sequence Handling
 
 The daemon MUST keep command sequencing stable and support fixed-sequence commands for compatibility.
@@ -48,6 +53,11 @@ The daemon MUST keep command sequencing stable and support fixed-sequence comman
 - **THEN** the daemon increments command sequence and resynchronizes on mismatch.
 - **WHEN** an LED command family command is sent
 - **THEN** the daemon uses the fixed sequence value the device requires.
+
+#### Scenario: Endpoint Open Failure Before Submission
+
+- **WHEN** opening the command endpoints fails before a command is submitted
+- **THEN** the daemon does not consume a command sequence value, so the next command reuses it.
 
 ### Requirement USB-5: Runtime Device Control
 
