@@ -56,7 +56,7 @@ The daemon MUST avoid unbounded growth when PipeWire is slower than USB ingest. 
 
 #### Scenario: Ingest Outruns Consumption
 
-- **WHEN** USB ingest completes frames faster than PipeWire consumes them
+- **WHEN** USB ingest completes frames faster than the daemon forwards and presents them
 - **THEN** the oldest queued frames are dropped
 - **AND THEN** the newest queued frame is presented rather than stale queued frames
 
