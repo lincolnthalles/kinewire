@@ -46,7 +46,7 @@ The daemon SHALL pace frame delivery at approximately the camera framerate while
 
 ### Requirement PW-5: Backpressure Safety
 
-The daemon MUST avoid unbounded growth when PipeWire is slower than USB ingest. When frames arrive faster than they are consumed, the daemon SHALL drop the oldest queued frames and keep the newest complete frame. Empty chunks carry no visible frame payload and are used only for backpressure.
+The daemon MUST avoid unbounded growth when PipeWire is slower than USB ingest. When frames arrive faster than they are consumed, the daemon SHALL drop the oldest queued frames and keep the newest complete frame. Empty chunks carry no visible frame payload.
 
 #### Scenario: Consumer Lag
 
@@ -84,59 +84,84 @@ The PipeWire provider MUST remain registered and discoverable while Kinect hardw
 - **THEN** the `Video/Source` node remains present in PipeWire
 - **AND THEN** new clients can discover and connect.
 
-### Requirement PW-8: First Visible Frame Is Valid After Startup or Wake
+### Requirement PW-8: First Visible Frame Is Valid After Startup, Wake, or Reconnect
 
-The PipeWire provider MUST suppress decoded frame output after initial startup and after standby wake until at least one frame decodes successfully. Blackout placeholders (see PW-11) are not decoded frame output.
+The PipeWire provider MUST suppress visible decoded frame output after initial startup, standby wake, and device reconnect until three consecutive incoming frames each decode successfully. An incoming frame that fails to decode, or that is consumed while no full-size buffer is available, restarts the count; an interval with no incoming frame neither advances nor restarts it. Blackout placeholders (see PW-11) are not decoded frame output.
 
 #### Scenario: Initial startup with early corrupt frames
 
 - **WHEN** the daemon starts and initial JPEG frames are corrupted
 - **THEN** the provider emits no visible frame chunks for those corrupted frames
-- **AND** the first emitted decoded frame is a successfully decoded frame
+- **AND** the first visible decoded frame appears only after three consecutive frames decode successfully
 
 #### Scenario: Wake from standby with early corrupt frames
 
 - **WHEN** the daemon wakes from standby and early frames are corrupted
 - **THEN** the provider emits no visible frame chunks for those corrupted frames
-- **AND** the first emitted decoded frame after wake is a successfully decoded frame
+- **AND** the first visible decoded frame after wake appears only after three consecutive frames decode successfully
+
+#### Scenario: A failed frame restarts the count
+
+- **WHEN** two frames decode successfully, a frame then fails to decode, and frames decode successfully again
+- **THEN** no visible frame chunk is emitted until three consecutive frames have decoded successfully since the failure
+
+#### Scenario: An empty interval does not restart the count
+
+- **WHEN** two frames decode successfully and no frame arrives on following ticks
+- **THEN** no visible decoded frame chunk is emitted for those ticks
+- **AND** the next successfully decoded frame is the third consecutive successful decode
 
 ### Requirement PW-9: In-Stream Tearing Prevention Remains Active
 
-After first-frame gating completes, the provider MUST continue presenting the last successfully decoded frame when a transient decode failure occurs.
+After first-frame gating completes, when an incoming frame fails to decode, the provider MUST present the last successfully decoded frame in full when a full-size buffer is available, and MUST present no visible frame when no full-size buffer is available.
 
 #### Scenario: Corrupt frame during active stream
 
-- **WHEN** streaming is already active and a frame decode fails
+- **WHEN** streaming is already active and a frame fails to decode
 - **THEN** the provider keeps presenting the last successfully decoded frame
 - **AND** stream continuity is preserved
 
+#### Scenario: Decode failure with no full-size buffer available
+
+- **WHEN** streaming is already active, a frame fails to decode, and no full-size buffer is available
+- **THEN** the provider presents no visible frame for that tick
+
+#### Scenario: Recovery after blackout
+
+- **WHEN** the stream has blacked out (see PW-11) and a frame fails to decode after first-frame gating
+- **THEN** the provider presents the last successfully decoded frame instead of the blackout placeholder
+
 ### Requirement PW-10: Frame Buffer Clear on Standby
 
-The PipeWire provider MUST clear its frame buffer when the daemon transitions to standby state so stale frames from the previous session are not presented after wake. Inactivity blackout timing is owned by PW-11.
+The PipeWire provider MUST clear its frame buffer when the daemon transitions to standby state so stale frames from the previous session are not presented after wake. Clearing discards frames queued and retained from the ending session; emitting no visible frame while first-frame gating (see PW-8) is pending does not force a client to repaint. Inactivity blackout timing is owned by PW-11.
 
 #### Scenario: Standby transition clears stale frames
 
 - **WHEN** the daemon transitions to standby state
-- **THEN** frames queued before standby are discarded
-- **AND THEN** no frame from before standby is presented after wake
+- **THEN** no frame decoded before standby is presented after wake
 
 ### Requirement PW-11: Inactive Stream Blackout
 
-After at least one validated frame has been presented, the provider SHALL replace the last displayed frame with black after 3 seconds without new frame activity, measured from the last incoming frame or the most recent buffer clear, and SHALL hold black until a fresh frame arrives. Incoming frames that fail to decode SHALL count as activity and SHALL keep the tearing-prevention behavior in PW-9.
+After at least one validated frame has been presented since daemon start, the provider SHALL present black after 3 seconds without incoming frame activity (measured from the last incoming frame or most recent buffer clear), and present no new visible frame on later no-frame ticks after that black frame until the next incoming frame arrives or the buffer is cleared. Incoming frames reset the window whether or not they decode; their presentation follows PW-8 and PW-9 (see PW-8, PW-9).
 
 #### Scenario: Stream becomes inactive after presenting frames
 
-- **WHEN** a frame has been presented and no new frame arrives for 3 seconds
+- **WHEN** a validated frame has been presented and no frame arrives for 3 seconds
 - **THEN** clients receive a black frame
-- **AND THEN** the previously decoded frame remains available for decode-failure recovery
+- **AND THEN** the previously decoded frame remains available for decode-failure recovery (see PW-9)
 
 #### Scenario: Corrupt frames do not trigger blackout
 
 - **WHEN** frames continue arriving but fail to decode after the first-frame gate
-- **THEN** the provider keeps presenting the last successfully decoded frame
-- **AND THEN** the inactivity blackout does not replace it
+- **THEN** the provider presents no black frame
+- **AND THEN** presentation of those frames follows PW-9 (see PW-9)
 
-#### Scenario: Recovery after blackout
+#### Scenario: No blackout before the first validated frame
 
-- **WHEN** the stream has blacked out and a frame fails to decode
-- **THEN** the provider presents the last successfully decoded frame instead of the blackout placeholder
+- **WHEN** no validated frame has been presented since daemon start
+- **THEN** the inactivity timeout presents no black frame
+
+#### Scenario: Buffer clear restarts the inactivity window
+
+- **WHEN** the frame buffer is cleared after a validated frame has been presented and no frame then arrives for 3 seconds
+- **THEN** clients receive a black frame 3 seconds after the clear
