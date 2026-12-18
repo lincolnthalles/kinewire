@@ -5,7 +5,7 @@
 *.gz
 tmp
 openspec/changes/
-pipewire/
+/pipewire/
 ref/
 
 perf.data*
