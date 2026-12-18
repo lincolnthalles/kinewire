@@ -129,6 +129,12 @@ const PARTIAL_DECODE_FAILURE_JPEG: [u8; 521] = [
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xD9,
 ];
 
+// Solid-color 1920x1080 baseline JPEG (RGB 220, 42, 120; 4:2:0, quality 50).
+// At the advertised dimensions an RGB decode is 3/4 of FRAME_SIZE_BYTES, so
+// only a full-frame fixture exercises the conversion branch's last-frame
+// copies. Decodes uniformly to RGB (220, 42, 120), i.e. BGRx (120, 42, 220, 255).
+const VALID_RGB_1080P_JPEG: &[u8] = include_bytes!("test_fixtures/rgb_1080p_solid.jpg");
+
 const MISSING_SOI: [u8; 4] = [0x00, 0x11, 0xFF, 0xD9];
 const MISSING_EOI: [u8; 5] = [0xFF, 0xD8, 0x12, 0x34, 0x56];
 // Passes marker trimming but fails header decoding.
@@ -137,6 +143,12 @@ const UNDECODABLE: [u8; 4] = [0xFF, 0xD8, 0xFF, 0xD9];
 fn presenter() -> (FramePresenter, FrameSender) {
     let (sender, receiver) = frame_delivery::channel();
     let decode_options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::BGRA);
+    (FramePresenter::new(receiver, decode_options), sender)
+}
+
+fn rgb_presenter() -> (FramePresenter, FrameSender) {
+    let (sender, receiver) = frame_delivery::channel();
+    let decode_options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
     (FramePresenter::new(receiver, decode_options), sender)
 }
 
@@ -668,6 +680,51 @@ fn unsupported_decoder_output_dimensions_never_open_the_gate() {
     assert_eq!(second, EMPTY);
     assert_eq!(third, EMPTY);
     assert_eq!(dest, buffer());
+}
+
+#[test]
+fn rgb_conversion_stores_full_frame_for_invalid_marker_fallback() {
+    // GIVEN
+    let (mut presenter, sender) = rgb_presenter();
+
+    // WHEN
+    let delivered = pass_gate(&mut presenter, &sender, VALID_RGB_1080P_JPEG);
+    offer(&sender, &MISSING_EOI);
+    let mut dest = buffer();
+    let metadata = presenter.present_now(Some(&mut dest));
+
+    // THEN the converted frame is full-size BGRx, and the fallback presents
+    // the whole stored frame rather than leaving its last quarter stale
+    assert_eq!(metadata, FRAME);
+    assert_eq!(delivered, [120, 42, 220, 255].repeat(FRAME_SIZE_BYTES / 4));
+    assert_eq!(dest, delivered);
+}
+
+#[test]
+fn rgb_partial_decode_restores_full_last_frame() {
+    // GIVEN
+    let (mut presenter, sender) = rgb_presenter();
+    let delivered = pass_gate(&mut presenter, &sender, VALID_RGB_1080P_JPEG);
+    // Corrupt the entropy data with an invalid marker so decoding fails
+    // after the headers, exercising the conversion branch's partial path.
+    let mut partial = VALID_RGB_1080P_JPEG.to_vec();
+    let sos = partial
+        .windows(2)
+        .position(|window| window == [0xFF, 0xDA])
+        .expect("SOS marker present");
+    let scan_len = u16::from_be_bytes([partial[sos + 2], partial[sos + 3]]) as usize;
+    let corrupted_at = sos + 2 + scan_len + 100;
+    partial[corrupted_at] = 0xFF;
+    partial[corrupted_at + 1] = 0xD8;
+
+    // WHEN
+    offer(&sender, &partial);
+    let mut dest = buffer();
+    let metadata = presenter.present_now(Some(&mut dest));
+
+    // THEN the whole last frame is restored, not only the RGB-sized prefix
+    assert_eq!(metadata, FRAME);
+    assert_eq!(dest, delivered);
 }
 
 #[test]
