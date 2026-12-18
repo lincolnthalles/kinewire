@@ -7,16 +7,18 @@
 //! handoff are never decoded or presented. Each handoff retains at most
 //! `FRAME_QUEUE_DEPTH` frames — a memory bound only: pushing into a full
 //! handoff evicts the oldest queued frame instead of dropping the incoming
-//! frame. USB ingest and PipeWire are adapters at the seams: a
-//! [`PacketSource`] feeds raw packets in, the session awaits the newest
-//! ingested frame, and the PipeWire consumer takes the latest queued frame
-//! out of the second handoff without awaiting.
+//! frame. A clear is ordered with frames in the same handoff: it discards
+//! queued frames and records a clear point for the consumer. USB ingest and
+//! PipeWire are adapters at the seams: a [`PacketSource`] feeds raw packets
+//! in, the session awaits the newest ingested frame, and the PipeWire
+//! consumer takes the latest queued frame and any pending clear point out of
+//! the second handoff without awaiting.
 
 use crate::parser::color::ColorParser;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -51,6 +53,17 @@ pub trait PacketSource: Send {
     ) -> impl Future<Output = Result<Option<Vec<u8>>, PacketReadError>> + Send;
 }
 
+/// Ordered view of one frame handoff at the instant a consumer takes it.
+///
+/// `frame` is the newest queued frame and `cleared_at` is the most recent
+/// clear recorded since the previous snapshot. Both are read together under
+/// the handoff lock, so a clear cannot be observed between them.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FrameSnapshot {
+    pub frame: Option<Vec<u8>>,
+    pub cleared_at: Option<Instant>,
+}
+
 /// Create a bounded frame handoff pair. See the module docs for the
 /// freshness rule both ends share.
 pub fn channel() -> (FrameSender, FrameReceiver) {
@@ -71,6 +84,7 @@ struct Shared {
 
 struct QueueState {
     frames: VecDeque<Vec<u8>>,
+    pending_clear: Option<Instant>,
     sender_alive: bool,
     receiver_alive: bool,
 }
@@ -82,6 +96,13 @@ impl QueueState {
         self.frames.clear();
         latest
     }
+
+    fn take_snapshot(&mut self) -> FrameSnapshot {
+        FrameSnapshot {
+            frame: self.take_latest(),
+            cleared_at: self.pending_clear.take(),
+        }
+    }
 }
 
 impl Shared {
@@ -90,6 +111,7 @@ impl Shared {
         Self {
             state: Mutex::new(QueueState {
                 frames: VecDeque::new(),
+                pending_clear: None,
                 sender_alive: true,
                 receiver_alive: true,
             }),
@@ -139,10 +161,19 @@ impl FrameSender {
         self.shared.signal();
     }
 
-    pub fn clear(&self) {
+    /// Discard queued frames and record a clear point at `now`.
+    ///
+    /// The clear point is ordered with queued frames: after this returns,
+    /// the handoff holds no frame queued before the call, and the next
+    /// snapshot reports `cleared_at`. A newer clear replaces an unread clear
+    /// timestamp. Consumers using [`FrameReceiver::recv`] see only the
+    /// discarded queue; [`FrameReceiver::take_snapshot`] reports the clear
+    /// point.
+    pub fn clear(&self, now: Instant) {
         {
             let mut state = self.shared.lock_state();
             state.frames.clear();
+            state.pending_clear = Some(now);
         }
         self.shared.signal();
     }
@@ -166,7 +197,9 @@ impl FrameReceiver {
     /// handoff is empty and discarding every older queued frame. Returns
     /// `None` only once the sender is gone and the handoff is empty; when
     /// the sender closes with frames queued, the newest queued frame is
-    /// returned first and `None` follows on the next call.
+    /// returned first and `None` follows on the next call. Clear points are
+    /// reported only by [`FrameReceiver::take_snapshot`]; `recv` observes only
+    /// the discarded queue.
     pub async fn recv(&mut self) -> Option<Vec<u8>> {
         loop {
             let observed_version = *self.changed.borrow();
@@ -186,10 +219,10 @@ impl FrameReceiver {
         }
     }
 
-    /// Remove and return the newest queued frame without waiting,
-    /// discarding every older queued frame.
-    pub fn take_latest(&mut self) -> Option<Vec<u8>> {
-        self.shared.lock_state().take_latest()
+    /// Take the newest queued frame and any pending clear point together,
+    /// discarding every older queued frame. The clear point is consumed once.
+    pub fn take_snapshot(&mut self) -> FrameSnapshot {
+        self.shared.lock_state().take_snapshot()
     }
 }
 

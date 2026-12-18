@@ -304,10 +304,9 @@ fn post_clear_frames_count_toward_the_gate() {
     pass_gate(&mut presenter, &sender, &VALID_1X1_JPEG);
     offer(&sender, &VALID_1X1_JPEG);
 
-    // WHEN
-    sender.clear();
+    // WHEN a clear discards the queued frame before a new frame arrives
+    sender.clear(fixed_instant());
     offer(&sender, &VALID_1X1_JPEG);
-    presenter.clear(fixed_instant());
     let first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
     let second = presenter.present_now(Some(&mut buffer()));
@@ -328,7 +327,7 @@ fn clear_zeroes_the_last_presented_frame() {
     assert_ne!(wide_delivered[4..8], [0, 0, 0, 0]);
 
     // WHEN
-    presenter.clear(fixed_instant());
+    sender.clear(fixed_instant());
     let narrow_delivered = pass_gate(&mut presenter, &sender, &VALID_1X1_JPEG);
     offer(&sender, &MISSING_EOI);
     let mut dest = buffer();
@@ -351,7 +350,7 @@ fn clear_while_gating_resets_the_partial_streak() {
     let second = presenter.present_now(Some(&mut buffer()));
 
     // WHEN
-    presenter.clear(fixed_instant());
+    sender.clear(fixed_instant());
     offer(&sender, &VALID_1X1_JPEG);
     let after_clear_first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
@@ -920,7 +919,7 @@ fn clear_restarts_the_inactivity_window() {
 
     // WHEN clear happens after a long quiet period
     let cleared_at = base + Duration::from_secs(10);
-    presenter.clear(cleared_at);
+    sender.clear(cleared_at);
 
     // THEN the stale timestamp does not trigger an immediate blackout
     let mut held = buffer();

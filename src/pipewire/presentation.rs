@@ -2,11 +2,12 @@
 //!
 //! [`FramePresenter`] owns the receiving end of the frame-delivery handoff,
 //! the valid-first-frame gate, and the last successfully decoded frame. Each call to
-//! [`FramePresenter::present_at`] consumes the newest queued frame and decides
-//! what the PipeWire buffer should show: a freshly decoded frame, the last
-//! decoded frame, a black frame after inactivity, or no frame at all. The
-//! decision is returned as [`ChunkMetadata`]; applying it to a PipeWire buffer
-//! chunk is the adapter's job and stays in `super`.
+//! [`FramePresenter::present_at`] consumes the newest queued frame and any
+//! pending clear point from the handoff, then decides what the PipeWire buffer
+//! should show: a freshly decoded frame, the last decoded frame, a black frame
+//! after inactivity, or no frame at all. The decision is returned as
+//! [`ChunkMetadata`]; applying it to a PipeWire buffer chunk is the adapter's
+//! job and stays in `super`.
 //!
 //! The advertised format is fixed per ADR-0001: opaque BGRx at 1920x1080.
 //! Decoder output in the advertised layout is delivered directly; RGB and
@@ -103,33 +104,37 @@ impl FramePresenter {
     }
 
     /// Forget the last decoded frame, re-arm the valid-first-frame gate, and
-    /// restart the inactivity window at `now`.
-    ///
-    /// Queued frames are cleared synchronously by the sender before this
-    /// runs, so any frame still queued was published after that clear and
-    /// counts toward the gate.
-    pub(crate) fn clear(&mut self, now: Instant) {
+    /// restart the inactivity window at the clear timestamp.
+    fn apply_clear(&mut self, cleared_at: Instant) {
         self.last_frame.fill(0);
         self.waiting_for_valid_first_frame = true;
         self.valid_first_frame_streak = 0;
-        self.last_frame_activity = Some(now);
+        self.last_frame_activity = Some(cleared_at);
         self.blackout_active = false;
+        tracing::debug!("PW: frame buffer cleared; waiting for first valid frame");
     }
 
     /// Present the newest queued frame into `dest` at `now`.
     ///
-    /// `dest` is the mapped PipeWire buffer payload, or `None` when the
-    /// buffer is not mapped to memory. The newest queued frame is consumed
-    /// even when `dest` cannot accept it. When no frame is queued, gate
-    /// state is left unchanged and an empty chunk is returned until
-    /// `FRAME_INACTIVITY_TIMEOUT` has elapsed since the last received frame,
-    /// after which a black frame is presented once.
+    /// Any clear point pending in the handoff is applied first, before a
+    /// queued frame or inactivity handling can be presented. `dest` is the
+    /// mapped PipeWire buffer payload, or `None` when the buffer is not
+    /// mapped to memory. The newest queued frame is consumed even when `dest`
+    /// cannot accept it. When no frame is queued and no clear point is
+    /// pending, gate state is left unchanged; an empty chunk is returned until
+    /// `FRAME_INACTIVITY_TIMEOUT` has elapsed since the last frame activity
+    /// (received frame or clear point), after which a black frame is presented
+    /// once.
     pub(crate) fn present_at(
         &mut self,
         dest: Option<&mut [u8]>,
         now: Instant,
     ) -> ChunkMetadata {
-        let Some(frame) = self.frame_receiver.take_latest() else {
+        let snapshot = self.frame_receiver.take_snapshot();
+        if let Some(cleared_at) = snapshot.cleared_at {
+            self.apply_clear(cleared_at);
+        }
+        let Some(frame) = snapshot.frame else {
             return self.present_inactivity(dest, now);
         };
         self.last_frame_activity = Some(now);

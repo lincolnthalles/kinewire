@@ -27,8 +27,11 @@ Device teardown is explicit and asynchronous. `Drop` only aborts the capture tas
 - A failed wake connect goes through the existing three-second reconnect loop.
 - The daemon loop splits: one loop owns client demand and reconnect, one loop owns a single
   connected color session.
-- The provider clear-before-stop requirement still needs an observable completion; this decision
-  preserves the request order only.
+- Standby and disconnect clear the provider frame buffer before stopping Kinect streams. The
+  clear call returns only after the provider's frame handoff records a clear point that discards
+  queued frames; the presenter applies the reset before any presentation that has not already
+  begun, and the inactivity window restarts at the clear timestamp. A frame already being
+  presented by the PipeWire process callback may finish presenting.
 
 ## Alternatives considered
 
