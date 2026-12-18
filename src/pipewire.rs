@@ -115,23 +115,20 @@ fn run_pw_thread(
     let decode_options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::BGRA);
 
     let presenter = FramePresenter::new(frame_receiver, decode_options);
-    let s = stream_rc.clone();
-    let timer = mainloop.loop_().add_timer(move |_| {
-        let driving = s.is_driving();
-        match s.trigger_process() {
-            Ok(_) => tracing::trace!("trigger_process ok, is_driving={}", driving),
-            Err(e) => tracing::warn!("trigger_process failed: {} is_driving={}", e, driving),
-        }
-    });
-    timer.update_timer(
-        Some(std::time::Duration::from_millis(1)),
-        Some(std::time::Duration::from_nanos(33_333_333)),
-    );
+
+    // Client activity requires both a streaming stream state and a
+    // negotiated format. In graph-driven mode the stream state stays
+    // Streaming after the last consumer disconnects, while PipeWire
+    // removes the Format param; format presence tracks consumers.
+    let is_streaming = Arc::new(AtomicBool::new(false));
+    let has_format = Arc::new(AtomicBool::new(false));
 
     let _listener = stream_rc
         .add_local_listener_with_user_data(presenter)
         .state_changed({
-            let active_clients = Arc::clone(&active_clients);
+            let active_clients_ = Arc::clone(&active_clients);
+            let is_streaming_ = Arc::clone(&is_streaming);
+            let has_format_ = Arc::clone(&has_format);
             move |stream, _, old, new| {
                 tracing::info!(
                     "PW stream state: {:?} → {:?} (node_id={})",
@@ -140,25 +137,29 @@ fn run_pw_thread(
                     stream.node_id()
                 );
 
-                let now_active = new == pw::stream::StreamState::Streaming;
-                let was_active = active_clients.swap(now_active, Ordering::AcqRel);
-                if now_active && !was_active {
-                    tracing::info!("PipeWire client activity: active");
-                } else if !now_active && was_active {
-                    tracing::info!("PipeWire client activity: inactive");
-                }
+                is_streaming_
+                    .store(new == pw::stream::StreamState::Streaming, Ordering::Release);
+                update_client_activity(&active_clients_, &is_streaming_, &has_format_);
             }
         })
-        .param_changed(|_stream, _user_data, id, param| {
-            let Some(param) = param else { return };
-            if id != spa::param::ParamType::Format.as_raw() {
-                return;
+        .param_changed({
+            let active_clients_ = Arc::clone(&active_clients);
+            let is_streaming_ = Arc::clone(&is_streaming);
+            let has_format_ = Arc::clone(&has_format);
+            move |_stream, _user_data, id, param| {
+                if id != spa::param::ParamType::Format.as_raw() {
+                    return;
+                }
+                let negotiated_len = param
+                    .filter(|param| !param.as_bytes().is_empty())
+                    .map(|param| param.as_bytes().len());
+                match negotiated_len {
+                    Some(len) => tracing::info!("PW format negotiated (id={id}): {len}"),
+                    None => tracing::info!("PW format removed (id={id})"),
+                }
+                has_format_.store(negotiated_len.is_some(), Ordering::Release);
+                update_client_activity(&active_clients_, &is_streaming_, &has_format_);
             }
-            tracing::info!(
-                "PW format negotiated (id={}): {:?}",
-                id,
-                param.as_bytes().len()
-            );
         })
         .process(|stream, presenter| {
             process_video_frame(stream, presenter);
@@ -177,13 +178,16 @@ fn run_pw_thread(
         Pod::from_bytes(&buffers_pod).ok_or_else(|| anyhow::anyhow!("Invalid buffers pod"))?;
     let mut params = [format_param, buffers_param];
 
+    // No DRIVER flag or manual process timer: the PipeWire graph drives
+    // this stream. Manually triggering process froze buffer timestamps, so
+    // GStreamer consumers received every frame at one instant and their
+    // synchronized sinks dropped all frames after the first.
     stream_rc
         .connect(
             spa::utils::Direction::Output,
             None,
             pw::stream::StreamFlags::MAP_BUFFERS
                 | pw::stream::StreamFlags::AUTOCONNECT
-                | pw::stream::StreamFlags::DRIVER
                 | pw::stream::StreamFlags::RT_PROCESS,
             &mut params,
         )
@@ -192,6 +196,20 @@ fn run_pw_thread(
     tracing::info!("PipeWire color stream '{}' running", node_name);
     mainloop.run();
     Ok(())
+}
+
+fn update_client_activity(
+    active_clients: &AtomicBool,
+    is_streaming: &AtomicBool,
+    has_format: &AtomicBool,
+) {
+    let now_active = is_streaming.load(Ordering::Acquire) && has_format.load(Ordering::Acquire);
+    let was_active = active_clients.swap(now_active, Ordering::AcqRel);
+    if now_active && !was_active {
+        tracing::info!("PipeWire client activity: active");
+    } else if !now_active && was_active {
+        tracing::info!("PipeWire client activity: inactive");
+    }
 }
 
 fn process_video_frame(stream: &pw::stream::Stream, presenter: &mut FramePresenter) {
