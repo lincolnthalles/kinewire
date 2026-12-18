@@ -90,47 +90,56 @@ clean deep='':
         cargo cache -a || true
     fi
 
-# Publish a new release. Usage: just publish v1.2.3
+[doc('Publish a new version (bumpversion + pushtag)')]
 [group('project maintainer')]
 publish v:
     #!/usr/bin/env bash
     set -euo pipefail
 
-    VERSION="{{ v }}"
-
-    # Validate version format
+    VERSION="{{ trim_start_match(v, "v") }}"
     if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         echo "Error: Version must be in format vMAJOR.MINOR.PATCH (e.g., v1.2.3)"
         exit 1
     fi
 
-    # Ensure we're on main branch
     CURRENT_BRANCH=$(git branch --show-current)
     if [ "$CURRENT_BRANCH" != "main" ]; then
         echo "Error: Must be on main branch to publish (currently on: $CURRENT_BRANCH)"
         exit 1
     fi
 
-    # Ensure working directory is clean
     if [ -n "$(git status --porcelain)" ]; then
         echo "Error: Working directory is not clean. Please commit or stash changes first."
         exit 1
     fi
 
     echo "Publishing release $VERSION…"
-
-    # Pull latest changes
     git pull origin main
 
-    # Run full validation
     echo "Running validation…"
     just validate
 
-    # Create and push the version tag
+    cargo set-version "$VERSION"
+    just fmt
+    git add \
+        ./Cargo.lock \
+        ./Cargo.toml
+    if ! git diff --cached --quiet; then
+        git commit -m "chore: bump version to v$VERSION"
+    else
+        echo "Version v$VERSION already committed; nothing to commit."
+    fi
+    git push origin main
+
+    if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+        echo "Error: Tag v$VERSION already exists locally; refusing to move it." >&2
+        exit 1
+    fi
+
     # This will trigger the release workflow
-    echo "Creating tag $VERSION…"
-    git tag -a "$VERSION" -m "Release $VERSION"
-    git push origin "$VERSION"
+    echo "Creating tag v$VERSION…"
+    git tag -a "v$VERSION" -m "chore: push v$VERSION"
+    git push origin "v$VERSION"
 
     echo ""
     echo "Release $VERSION published!"
