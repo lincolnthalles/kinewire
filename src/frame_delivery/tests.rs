@@ -1,8 +1,10 @@
 use super::{ColorLoop, MAX_CONSECUTIVE_READ_ERRORS, PacketReadError, PacketSource, channel};
 use crate::test_support::color_packet;
 use std::collections::VecDeque;
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 use tokio::sync::{Notify, watch};
 
@@ -60,7 +62,7 @@ fn gated_loop(count: u8) -> (ColorLoop, watch::Receiver<bool>, Arc<Notify>) {
 }
 
 #[tokio::test]
-async fn spawn_ingest_evicts_oldest_frames_when_the_handoff_is_full() {
+async fn spawn_ingest_recv_returns_only_the_newest_queued_frame() {
     // GIVEN: six packets fed through the real ingest loop before anyone receives
     let (mut color_loop, mut exhausted, release) = gated_loop(6);
 
@@ -70,12 +72,12 @@ async fn spawn_ingest_evicts_oldest_frames_when_the_handoff_is_full() {
         .await
         .expect("packet source exhaustion signal");
 
-    // THEN: only the newest four frames survive, oldest first
-    let mut received = Vec::new();
-    for _ in 0..4 {
-        received.push(color_loop.recv().await.expect("surviving frame"));
-    }
-    assert_eq!(received, payloads(6)[2..]);
+    // THEN: only the newest frame is delivered; the backlog is discarded
+    assert_eq!(
+        color_loop.recv().await,
+        Some(payloads(6)[5].clone()),
+        "newest ingested frame"
+    );
 
     // AND WHEN: the source is released to end
     release.notify_one();
@@ -96,20 +98,13 @@ async fn packets_flow_through_both_handoffs_to_the_latest_frame() {
         .await
         .expect("packet source exhaustion signal");
 
-    // AND: the session forwards every surviving frame
-    let mut forwarded = Vec::new();
-    for _ in 0..4 {
-        let frame = color_loop.recv().await.expect("surviving frame");
-        forwarded.push(frame.clone());
-        pipewire_sender.push(frame);
-    }
+    // AND: the session forwards the newest ingested frame
+    let frame = color_loop.recv().await.expect("newest surviving frame");
+    pipewire_sender.push(frame);
     release.notify_one();
     assert_eq!(color_loop.recv().await, None);
 
-    // THEN: the first handoff kept only the newest four frames
-    assert_eq!(forwarded, payloads(6)[2..]);
-
-    // AND: the PipeWire consumer takes the newest frame
+    // THEN: the PipeWire consumer takes the newest frame
     assert_eq!(
         pipewire_receiver.take_latest(),
         Some(payloads(6)[5].clone())
@@ -134,6 +129,44 @@ async fn sender_evicts_oldest_frames_and_take_latest_returns_the_newest() {
 
     // THEN: take_latest drained the rest
     assert_eq!(receiver.recv().await, None);
+}
+
+#[tokio::test]
+async fn recv_after_sender_drop_returns_newest_queued_frame_then_none() {
+    // GIVEN: three frames queued before the sender goes away
+    let (sender, mut receiver) = channel();
+    for payload in payloads(3) {
+        sender.push(payload);
+    }
+    drop(sender);
+
+    // THEN: the newest queued frame is delivered first
+    assert_eq!(receiver.recv().await, Some(payloads(3)[2].clone()));
+
+    // AND THEN: the closed, drained handoff returns None
+    assert_eq!(receiver.recv().await, None);
+}
+
+#[tokio::test]
+async fn cancelled_pending_recv_still_delivers_newest_queued_frame() {
+    // GIVEN: a receive pending on an empty handoff, dropped between polls
+    // as a losing branch of the session select would be
+    let (sender, mut receiver) = channel();
+    let mut pending = Box::pin(receiver.recv());
+    assert_eq!(
+        pending
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    );
+
+    // WHEN: frames arrive and the pending receive is dropped unpolled
+    sender.push(payloads(2)[0].clone());
+    sender.push(payloads(2)[1].clone());
+    drop(pending);
+
+    // THEN: the newest queued frame is still delivered
+    assert_eq!(receiver.recv().await, Some(payloads(2)[1].clone()));
 }
 
 #[test]

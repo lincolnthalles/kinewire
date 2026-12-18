@@ -1,11 +1,16 @@
 //! Color frame delivery: packet parsing, bounded handoffs, and freshness.
 //!
 //! This module owns the rule for which complete JPEG frame survives when
-//! producers outrun consumers: each handoff retains at most
-//! `FRAME_QUEUE_DEPTH` frames, and pushing into a full handoff evicts the
-//! oldest queued frame instead of dropping the incoming frame. USB ingest
-//! and PipeWire are adapters at the seams: a [`PacketSource`] feeds raw
-//! packets in, and the PipeWire consumer takes the latest queued frame out.
+//! producers outrun consumers: at both handoffs the consumer takes the
+//! newest queued frame and discards older queued frames, so a lagging
+//! consumer never replays a stale backlog, and frames discarded at a
+//! handoff are never decoded or presented. Each handoff retains at most
+//! `FRAME_QUEUE_DEPTH` frames — a memory bound only: pushing into a full
+//! handoff evicts the oldest queued frame instead of dropping the incoming
+//! frame. USB ingest and PipeWire are adapters at the seams: a
+//! [`PacketSource`] feeds raw packets in, the session awaits the newest
+//! ingested frame, and the PipeWire consumer takes the latest queued frame
+//! out of the second handoff without awaiting.
 
 use crate::parser::color::ColorParser;
 use std::collections::VecDeque;
@@ -15,7 +20,8 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-/// Frames retained at each delivery handoff before the oldest is evicted.
+/// Maximum frames retained at each delivery handoff. Consumers take the
+/// newest queued frame, so this bounds memory, not backlog replay.
 pub(crate) const FRAME_QUEUE_DEPTH: usize = 4;
 
 /// Consecutive transient read errors allowed before ingest ends.
@@ -67,6 +73,15 @@ struct QueueState {
     frames: VecDeque<Vec<u8>>,
     sender_alive: bool,
     receiver_alive: bool,
+}
+
+impl QueueState {
+    /// Remove and return the newest queued frame, discarding older ones.
+    fn take_latest(&mut self) -> Option<Vec<u8>> {
+        let latest = self.frames.pop_back();
+        self.frames.clear();
+        latest
+    }
 }
 
 impl Shared {
@@ -147,15 +162,17 @@ pub struct FrameReceiver {
 }
 
 impl FrameReceiver {
-    /// Receive the oldest queued frame, waiting for the next push when the
-    /// handoff is empty. Returns `None` once the sender is gone and the
-    /// queued frames are drained.
+    /// Receive the newest queued frame, waiting for the next push when the
+    /// handoff is empty and discarding every older queued frame. Returns
+    /// `None` only once the sender is gone and the handoff is empty; when
+    /// the sender closes with frames queued, the newest queued frame is
+    /// returned first and `None` follows on the next call.
     pub async fn recv(&mut self) -> Option<Vec<u8>> {
         loop {
             let observed_version = *self.changed.borrow();
             {
                 let mut state = self.shared.lock_state();
-                if let Some(frame) = state.frames.pop_front() {
+                if let Some(frame) = state.take_latest() {
                     return Some(frame);
                 }
                 if !state.sender_alive {
@@ -169,13 +186,10 @@ impl FrameReceiver {
         }
     }
 
-    /// Remove and return the newest queued frame, discarding every older
-    /// queued frame.
+    /// Remove and return the newest queued frame without waiting,
+    /// discarding every older queued frame.
     pub fn take_latest(&mut self) -> Option<Vec<u8>> {
-        let mut state = self.shared.lock_state();
-        let latest = state.frames.pop_back();
-        state.frames.clear();
-        latest
+        self.shared.lock_state().take_latest()
     }
 }
 
@@ -189,8 +203,8 @@ impl Drop for FrameReceiver {
 ///
 /// Packets are parsed and complete frames enter the first delivery handoff.
 /// Stopping aborts the ingest task; dropping the loop does the same. When
-/// the packet source ends, queued frames drain and then
-/// [`recv`](ColorLoop::recv) returns `None`.
+/// the packet source ends, [`recv`](ColorLoop::recv) returns the newest
+/// queued frame if any and then `None`.
 pub struct ColorLoop {
     receiver: FrameReceiver,
     task: JoinHandle<()>,
@@ -230,6 +244,8 @@ impl ColorLoop {
         Self { receiver, task }
     }
 
+    /// Await the newest ingested frame, discarding older queued frames.
+    /// Returns `None` once ingest ended and the handoff is empty.
     pub async fn recv(&mut self) -> Option<Vec<u8>> {
         self.receiver.recv().await
     }

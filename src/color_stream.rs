@@ -100,6 +100,9 @@ impl<D: ColorDevice> ColorStream<D> {
             .context("Failed to start color frame loop")
     }
 
+    /// Await the newest ingested frame, discarding older queued frames.
+    /// Returns `None` when no frame loop is running, or the frame handoff
+    /// is closed and drained.
     pub async fn recv(&mut self) -> Option<Vec<u8>> {
         match self.color_loop.as_mut() {
             Some(color_loop) => color_loop.recv().await,
