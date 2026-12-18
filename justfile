@@ -58,6 +58,11 @@ lint:
 test:
     cargo test --all-features --workspace --locked
 
+# Run the hardware calibration test against an attached Kinect V2 (requires the daemon stopped or idle; detaches kernel drivers like the daemon — replug to restore them)
+test-hardware-calibration:
+    @echo "Prerequisite: Kinect V2 attached and its interfaces free (systemctl --user stop kinewire, or idle standby with no client demanding frames)."
+    cargo test --test hardware_calibration --locked -- --include-ignored --test-threads=1 --nocapture
+
 # Full validation (format check, lint, test)
 validate: fmt-check lint test
 

@@ -362,7 +362,7 @@ impl KinectDevice {
     ///
     /// Reference: [`kinect2.c:sd_private_ioctl`](https://github.com/yoshimoto/gspca-kinect2/blob/master/kinect2.c#L286)
     pub async fn read_calibration(&mut self) -> Result<crate::calibration::Calibration> {
-        let color_size = 1 + 4 * 26; // 1 u8 + 26 f32s
+        let color_size = 1 + 4 * 26; // requested reply slots (1 u8 + 26 f32s); parser consumes 25 floats
         let depth_size = 4 * 10; // 10 f32s
 
         tracing::info!("Reading color calibration page (0x04)…");

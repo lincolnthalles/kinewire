@@ -2,20 +2,7 @@ use anyhow::Result;
 use tokio::signal;
 use tracing::info;
 
-pub mod calibration;
-pub mod cli;
-pub mod color_stream;
-pub mod frame_delivery;
-pub mod parser;
-pub mod pipewire;
-pub mod protocol;
-pub mod session;
-pub mod usb;
-
-#[cfg(test)]
-mod test_support;
-#[cfg(test)]
-mod tests;
+use kinewire::{cli, color_stream, pipewire, session};
 
 #[tokio::main]
 async fn main() -> Result<()> {
