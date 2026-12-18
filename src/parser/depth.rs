@@ -7,6 +7,11 @@
 //! - Synchronisation is established by waiting for `subsequence == 9` before accepting sub-packet `0`.
 //!
 //! Reference: [`kinect2.c:sd_pkt_scan_depth`](https://github.com/yoshimoto/gspca-kinect2/blob/master/kinect2.c#L198)
+//!
+//! Retained while depth streaming is disabled; exercised by the parser
+//! tests, so this module allows `dead_code`.
+
+#![allow(dead_code)]
 
 const FOOTER_SIZE: usize = 6 * 4 + 32 * 4; // 6 u32s fixed + 32 u32 fields = 152 bytes
 const DEPTH_IMAGE_SIZE: usize = 512 * 424 * 11 / 8; // Y11BPACK
