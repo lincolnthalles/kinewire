@@ -33,7 +33,7 @@ async fn main() -> Result<()> {
     // Start the PipeWire color source — which exposes a Video/Source node
     // directly, removing the need for v4l2loopback or FFmpeg transcoding.
     let color_source = pipewire::ColorSource::start("Kinect V2 Color")?;
-    info!("PipeWire 'Kinect V2 Color' node ready (MJPEG 1920×1080)");
+    info!("PipeWire 'Kinect V2 Color' node ready (raw BGRx 1920×1080)");
 
     // Use a cancellation flag shared between the reconnect loop and the
     // SIGINT handler.
