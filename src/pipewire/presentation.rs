@@ -2,11 +2,11 @@
 //!
 //! [`FramePresenter`] owns the receiving end of the frame-delivery handoff,
 //! the valid-first-frame gate, and the last successfully decoded frame. Each call to
-//! [`FramePresenter::present`] consumes the newest queued frame and decides
+//! [`FramePresenter::present_at`] consumes the newest queued frame and decides
 //! what the PipeWire buffer should show: a freshly decoded frame, the last
-//! decoded frame, or no frame at all. The decision is returned as
-//! [`ChunkMetadata`]; applying it to a PipeWire buffer chunk is the adapter's
-//! job and stays in `super`.
+//! decoded frame, a black frame after inactivity, or no frame at all. The
+//! decision is returned as [`ChunkMetadata`]; applying it to a PipeWire buffer
+//! chunk is the adapter's job and stays in `super`.
 //!
 //! The advertised format is fixed per ADR-0001: opaque BGRx at 1920x1080.
 //! Decoder output in the advertised layout is delivered directly; RGB and
@@ -14,6 +14,7 @@
 //! other colorspace or dimension fails the frame.
 
 use crate::frame_delivery::FrameReceiver;
+use std::time::{Duration, Instant};
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
@@ -25,6 +26,7 @@ pub(crate) const FRAME_STRIDE_BYTES: usize = FRAME_WIDTH as usize * BYTES_PER_PI
 pub(crate) const FRAME_SIZE_BYTES: usize = FRAME_STRIDE_BYTES * FRAME_HEIGHT as usize;
 
 const FIRST_FRAME_VALID_STREAK_REQUIRED: u8 = 3;
+const FRAME_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Chunk fields a presentation applies to a PipeWire buffer.
 ///
@@ -71,13 +73,19 @@ impl ChunkMetadata {
 /// with invalid JPEG markers present the last successfully decoded frame
 /// when the destination holds a full frame, and emit an empty chunk
 /// otherwise; partially decoded frames present the last frame. A frame
-/// that fails to decode at all suppresses output for that buffer.
+/// that fails to decode at all suppresses output for that buffer. When no
+/// frame arrives for [`FRAME_INACTIVITY_TIMEOUT`], the last presented frame
+/// is replaced once by a black frame without altering the decoded frame used
+/// for decode-failure recovery.
 pub(crate) struct FramePresenter {
     frame_receiver: FrameReceiver,
     decode_options: DecoderOptions,
     last_frame: Vec<u8>,
     waiting_for_valid_first_frame: bool,
     valid_first_frame_streak: u8,
+    has_presented_valid_frame: bool,
+    last_frame_activity: Option<Instant>,
+    blackout_active: bool,
 }
 
 impl FramePresenter {
@@ -88,31 +96,45 @@ impl FramePresenter {
             last_frame: vec![0u8; FRAME_SIZE_BYTES],
             waiting_for_valid_first_frame: true,
             valid_first_frame_streak: 0,
+            has_presented_valid_frame: false,
+            last_frame_activity: None,
+            blackout_active: false,
         }
     }
 
-    /// Forget the last decoded frame and re-arm the valid-first-frame gate.
+    /// Forget the last decoded frame, re-arm the valid-first-frame gate, and
+    /// restart the inactivity window at `now`.
     ///
     /// Queued frames are cleared synchronously by the sender before this
     /// runs, so any frame still queued was published after that clear and
     /// counts toward the gate.
-    pub(crate) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self, now: Instant) {
         self.last_frame.fill(0);
         self.waiting_for_valid_first_frame = true;
         self.valid_first_frame_streak = 0;
+        self.last_frame_activity = Some(now);
+        self.blackout_active = false;
     }
 
-    /// Present the newest queued frame into `dest`.
+    /// Present the newest queued frame into `dest` at `now`.
     ///
     /// `dest` is the mapped PipeWire buffer payload, or `None` when the
     /// buffer is not mapped to memory. The newest queued frame is consumed
     /// even when `dest` cannot accept it. When no frame is queued, gate
-    /// state is left unchanged and an empty chunk is returned.
-    pub(crate) fn present(&mut self, dest: Option<&mut [u8]>) -> ChunkMetadata {
+    /// state is left unchanged and an empty chunk is returned until
+    /// `FRAME_INACTIVITY_TIMEOUT` has elapsed since the last received frame,
+    /// after which a black frame is presented once.
+    pub(crate) fn present_at(
+        &mut self,
+        dest: Option<&mut [u8]>,
+        now: Instant,
+    ) -> ChunkMetadata {
         let Some(frame) = self.frame_receiver.take_latest() else {
-            tracing::trace!("PW: no frame ready");
-            return ChunkMetadata::empty();
+            return self.present_inactivity(dest, now);
         };
+        let was_blacked_out = self.blackout_active;
+        self.last_frame_activity = Some(now);
+        self.blackout_active = false;
 
         let Some(clean_frame) = extract_clean_frame(&frame) else {
             tracing::warn!("PW: dropped frame with invalid JPEG markers");
@@ -156,6 +178,7 @@ impl FramePresenter {
                     } else {
                         self.waiting_for_valid_first_frame = false;
                         self.valid_first_frame_streak = 0;
+                        self.has_presented_valid_frame = true;
                         tracing::debug!("PW: stable valid frames reached; resuming output");
                         tracing::trace!("PW: delivered frame ({} bytes)", FRAME_SIZE_BYTES);
                         ChunkMetadata::frame()
@@ -169,12 +192,60 @@ impl FramePresenter {
         }
 
         match decode_result {
+            DecodeResult::Failed if was_blacked_out => {
+                slice[..FRAME_SIZE_BYTES].copy_from_slice(&self.last_frame[..FRAME_SIZE_BYTES]);
+                tracing::debug!(
+                    "PW: decode failed after blackout; restoring last decoded frame"
+                );
+                ChunkMetadata::frame()
+            }
             DecodeResult::Failed => ChunkMetadata::suppressed(),
             DecodeResult::Decoded | DecodeResult::Recovered => {
+                self.has_presented_valid_frame = true;
                 tracing::trace!("PW: delivered frame ({} bytes)", FRAME_SIZE_BYTES);
                 ChunkMetadata::frame()
             }
         }
+    }
+
+    fn present_inactivity(&mut self, dest: Option<&mut [u8]>, now: Instant) -> ChunkMetadata {
+        if !self.has_presented_valid_frame {
+            tracing::trace!("PW: no frame ready");
+            return ChunkMetadata::empty();
+        }
+        let Some(last_activity) = self.last_frame_activity else {
+            tracing::trace!("PW: no frame ready");
+            return ChunkMetadata::empty();
+        };
+        if now.saturating_duration_since(last_activity) < FRAME_INACTIVITY_TIMEOUT {
+            tracing::trace!("PW: no frame ready");
+            return ChunkMetadata::empty();
+        }
+        if self.blackout_active {
+            tracing::trace!("PW: holding black frame");
+            return ChunkMetadata::empty();
+        }
+
+        let Some(slice) = dest else {
+            tracing::debug!("PW: blackout frame skipped; buffer is not mapped");
+            return ChunkMetadata::empty();
+        };
+        if slice.len() < FRAME_SIZE_BYTES {
+            tracing::debug!(
+                "PW: blackout frame skipped; mapped {} bytes, need {}",
+                slice.len(),
+                FRAME_SIZE_BYTES
+            );
+            return ChunkMetadata::empty();
+        }
+
+        slice[..FRAME_SIZE_BYTES].fill(0);
+        self.blackout_active = true;
+        tracing::debug!(
+            "PW: no frames for {}s; presenting black frame",
+            FRAME_INACTIVITY_TIMEOUT.as_secs()
+        );
+        ChunkMetadata::frame()
     }
 
     fn decode_and_copy_frame(

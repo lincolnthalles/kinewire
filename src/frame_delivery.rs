@@ -11,18 +11,38 @@ use crate::parser::color::ColorParser;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 /// Frames retained at each delivery handoff before the oldest is evicted.
 pub(crate) const FRAME_QUEUE_DEPTH: usize = 4;
 
+/// Consecutive transient read errors allowed before ingest ends.
+const MAX_CONSECUTIVE_READ_ERRORS: u32 = 3;
+
+/// Backoff between transient read-error retries.
+const READ_ERROR_RETRY_DELAY: Duration = Duration::from_millis(50);
+
+/// Failure category for reading one raw color packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PacketReadError {
+    /// Recoverable read failure; ingest backs off and retries.
+    Transient,
+    /// Non-recoverable failure; ingest closes the frame handoff.
+    Fatal,
+}
+
 /// Producer of raw color USB packets for [`ColorLoop::spawn`].
 ///
 /// The production adapter reads bulk completions from the Kinect color
 /// endpoint; tests feed fake packets through the same ingest path.
+/// Returning `Ok(None)` ends the source normally, while transient errors are
+/// retried with a short backoff and fatal errors end ingest immediately.
 pub trait PacketSource: Send {
-    fn next_packet(&mut self) -> impl Future<Output = Option<Vec<u8>>> + Send;
+    fn next_packet(
+        &mut self,
+    ) -> impl Future<Output = Result<Option<Vec<u8>>, PacketReadError>> + Send;
 }
 
 /// Create a bounded frame handoff pair. See the module docs for the
@@ -182,9 +202,28 @@ impl ColorLoop {
 
         let task = tokio::spawn(async move {
             let mut ingest = FrameIngest::new(sender);
+            let mut consecutive_errors = 0u32;
 
-            while let Some(packet) = source.next_packet().await {
-                ingest.push_packet(&packet);
+            loop {
+                match source.next_packet().await {
+                    Ok(Some(packet)) => {
+                        consecutive_errors = 0;
+                        ingest.push_packet(&packet);
+                    }
+                    Ok(None) => break,
+                    Err(PacketReadError::Fatal) => break,
+                    Err(PacketReadError::Transient) => {
+                        consecutive_errors += 1;
+                        if consecutive_errors >= MAX_CONSECUTIVE_READ_ERRORS {
+                            tracing::warn!(
+                                "Color packet source failed {} times consecutively; closing frame channel",
+                                consecutive_errors
+                            );
+                            break;
+                        }
+                        tokio::time::sleep(READ_ERROR_RETRY_DELAY).await;
+                    }
+                }
             }
         });
 

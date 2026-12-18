@@ -1,7 +1,9 @@
-use super::{ColorLoop, PacketSource, channel};
+use super::{ColorLoop, MAX_CONSECUTIVE_READ_ERRORS, PacketReadError, PacketSource, channel};
 use crate::test_support::color_packet;
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 use tokio::sync::{Notify, watch};
 
 fn payloads(count: u8) -> Vec<Vec<u8>> {
@@ -38,13 +40,13 @@ impl GatedPacketSource {
 }
 
 impl PacketSource for GatedPacketSource {
-    async fn next_packet(&mut self) -> Option<Vec<u8>> {
+    async fn next_packet(&mut self) -> Result<Option<Vec<u8>>, PacketReadError> {
         if let Some(packet) = self.packets.pop_front() {
-            return Some(packet);
+            return Ok(Some(packet));
         }
         let _ = self.exhausted.send(true);
         self.release.notified().await;
-        None
+        Ok(None)
     }
 }
 
@@ -157,4 +159,91 @@ async fn clear_discards_queued_frames() {
 
     // THEN
     assert_eq!(receiver.recv().await, None);
+}
+
+struct ScriptedPacketSource {
+    outcomes: VecDeque<Result<Option<Vec<u8>>, PacketReadError>>,
+    polls: Arc<AtomicUsize>,
+}
+
+impl ScriptedPacketSource {
+    fn new(
+        outcomes: impl IntoIterator<Item = Result<Option<Vec<u8>>, PacketReadError>>,
+    ) -> (Self, Arc<AtomicUsize>) {
+        let polls = Arc::new(AtomicUsize::new(0));
+        (
+            Self {
+                outcomes: VecDeque::from_iter(outcomes),
+                polls: Arc::clone(&polls),
+            },
+            polls,
+        )
+    }
+}
+
+impl PacketSource for ScriptedPacketSource {
+    async fn next_packet(&mut self) -> Result<Option<Vec<u8>>, PacketReadError> {
+        self.polls.fetch_add(1, Ordering::SeqCst);
+        match self.outcomes.pop_front() {
+            Some(outcome) => outcome,
+            None => std::future::pending().await,
+        }
+    }
+}
+
+async fn recv_within_timeout(color_loop: &mut ColorLoop) -> Option<Vec<u8>> {
+    tokio::time::timeout(Duration::from_secs(2), color_loop.recv())
+        .await
+        .expect("frame handoff settles within timeout")
+}
+
+#[tokio::test]
+async fn transient_read_errors_below_budget_retry_and_recover() {
+    // GIVEN: two transient errors followed by a valid packet and clean end
+    let payload = vec![0xFF, 0xD8, 7, 0xFF, 0xD9];
+    let (source, polls) = ScriptedPacketSource::new([
+        Err(PacketReadError::Transient),
+        Err(PacketReadError::Transient),
+        Ok(Some(color_packet(&payload))),
+        Ok(None),
+    ]);
+    let mut color_loop = ColorLoop::spawn(source);
+
+    // WHEN / THEN: the packet survives the retries and the source ends normally
+    assert_eq!(recv_within_timeout(&mut color_loop).await, Some(payload));
+    assert_eq!(
+        recv_within_timeout(&mut color_loop).await,
+        None,
+        "source end closes the handoff"
+    );
+    assert_eq!(polls.load(Ordering::SeqCst), 4);
+}
+
+#[tokio::test]
+async fn persistent_transient_errors_close_the_frame_channel() {
+    // GIVEN: more transient errors than the retry budget allows
+    let errors = (0..MAX_CONSECUTIVE_READ_ERRORS + 5).map(|_| Err(PacketReadError::Transient));
+    let (source, polls) = ScriptedPacketSource::new(errors);
+    let mut color_loop = ColorLoop::spawn(source);
+
+    // WHEN / THEN: ingest stops at the budget and closes the handoff
+    assert_eq!(recv_within_timeout(&mut color_loop).await, None);
+    assert_eq!(
+        polls.load(Ordering::SeqCst),
+        MAX_CONSECUTIVE_READ_ERRORS as usize
+    );
+}
+
+#[tokio::test]
+async fn fatal_read_error_closes_the_frame_channel_immediately() {
+    // GIVEN: a fatal error followed by a packet that must never be polled
+    let (source, polls) = ScriptedPacketSource::new([
+        Err(PacketReadError::Fatal),
+        Ok(Some(color_packet(&[0xFF, 0xD8, 1, 0xFF, 0xD9]))),
+    ]);
+    let mut color_loop = ColorLoop::spawn(source);
+
+    // WHEN / THEN: the handoff closes after the first fatal error
+    assert_eq!(recv_within_timeout(&mut color_loop).await, None);
+    assert_eq!(polls.load(Ordering::SeqCst), 1);
 }

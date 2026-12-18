@@ -6,7 +6,7 @@
 
 use crate::calibration::{Calibration, parse_color_param, parse_depth_param};
 use crate::color_stream::{ColorDevice, ColorDeviceFactory};
-use crate::frame_delivery::{ColorLoop, PacketSource};
+use crate::frame_delivery::{ColorLoop, PacketReadError, PacketSource};
 use anyhow::{Result, bail};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,11 +49,11 @@ struct FakePacketSource {
 }
 
 impl PacketSource for FakePacketSource {
-    async fn next_packet(&mut self) -> Option<Vec<u8>> {
+    async fn next_packet(&mut self) -> Result<Option<Vec<u8>>, PacketReadError> {
         if self.park && self.packets.is_empty() {
             std::future::pending::<()>().await;
         }
-        self.packets.pop_front()
+        Ok(self.packets.pop_front())
     }
 }
 

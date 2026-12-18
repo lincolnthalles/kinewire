@@ -1,7 +1,24 @@
-use super::{ChunkMetadata, FRAME_SIZE_BYTES, FramePresenter};
+use super::{ChunkMetadata, FRAME_INACTIVITY_TIMEOUT, FRAME_SIZE_BYTES, FramePresenter};
 use crate::frame_delivery::{self, FrameSender};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
+
+fn fixed_instant() -> Instant {
+    static BASE: OnceLock<Instant> = OnceLock::new();
+    *BASE.get_or_init(Instant::now)
+}
+
+trait PresentExt {
+    fn present_now(&mut self, dest: Option<&mut [u8]>) -> ChunkMetadata;
+}
+
+impl PresentExt for FramePresenter {
+    fn present_now(&mut self, dest: Option<&mut [u8]>) -> ChunkMetadata {
+        self.present_at(dest, fixed_instant())
+    }
+}
 
 const SENTINEL: u8 = 0xEE;
 
@@ -134,11 +151,11 @@ fn offer(sender: &FrameSender, frame: &[u8]) {
 fn pass_gate(presenter: &mut FramePresenter, sender: &FrameSender, frame: &[u8]) -> Vec<u8> {
     for _ in 0..2 {
         offer(sender, frame);
-        assert_eq!(presenter.present(Some(&mut buffer())), EMPTY);
+        assert_eq!(presenter.present_now(Some(&mut buffer())), EMPTY);
     }
     offer(sender, frame);
     let mut delivered = buffer();
-    assert_eq!(presenter.present(Some(&mut delivered)), FRAME);
+    assert_eq!(presenter.present_now(Some(&mut delivered)), FRAME);
     delivered
 }
 
@@ -149,7 +166,7 @@ fn no_queued_frame_emits_empty_and_leaves_gate_closed() {
     let mut dest = buffer();
 
     // WHEN
-    let metadata = presenter.present(Some(&mut dest));
+    let metadata = presenter.present_now(Some(&mut dest));
 
     // THEN
     assert_eq!(metadata, EMPTY);
@@ -157,11 +174,11 @@ fn no_queued_frame_emits_empty_and_leaves_gate_closed() {
 
     // WHEN
     offer(&sender, &VALID_1X1_JPEG);
-    let first = presenter.present(Some(&mut buffer()));
+    let first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let second = presenter.present(Some(&mut buffer()));
+    let second = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let third = presenter.present(Some(&mut buffer()));
+    let third = presenter.present_now(Some(&mut buffer()));
 
     // THEN
     assert_eq!(first, EMPTY);
@@ -177,12 +194,12 @@ fn valid_frames_are_gated_until_three_consecutive_decodes() {
     // WHEN
     offer(&sender, &VALID_1X1_JPEG);
     let mut first_dest = buffer();
-    let first = presenter.present(Some(&mut first_dest));
+    let first = presenter.present_now(Some(&mut first_dest));
     offer(&sender, &VALID_1X1_JPEG);
-    let second = presenter.present(Some(&mut buffer()));
+    let second = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
     let mut third_dest = buffer();
-    let third = presenter.present(Some(&mut third_dest));
+    let third = presenter.present_now(Some(&mut third_dest));
 
     // THEN
     assert_eq!(first, EMPTY);
@@ -198,17 +215,17 @@ fn invalid_markers_reset_the_gate_streak() {
 
     // WHEN
     offer(&sender, &VALID_1X1_JPEG);
-    let first = presenter.present(Some(&mut buffer()));
+    let first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let second = presenter.present(Some(&mut buffer()));
+    let second = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &MISSING_SOI);
-    let invalid = presenter.present(Some(&mut buffer()));
+    let invalid = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let after_reset_first = presenter.present(Some(&mut buffer()));
+    let after_reset_first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let after_reset_second = presenter.present(Some(&mut buffer()));
+    let after_reset_second = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let after_reset_third = presenter.present(Some(&mut buffer()));
+    let after_reset_third = presenter.present_now(Some(&mut buffer()));
 
     // THEN
     assert_eq!(first, EMPTY);
@@ -226,17 +243,17 @@ fn header_failure_resets_the_gate_streak() {
 
     // WHEN
     offer(&sender, &VALID_1X1_JPEG);
-    let first = presenter.present(Some(&mut buffer()));
+    let first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let second = presenter.present(Some(&mut buffer()));
+    let second = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &UNDECODABLE);
-    let failed = presenter.present(Some(&mut buffer()));
+    let failed = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let after_reset_first = presenter.present(Some(&mut buffer()));
+    let after_reset_first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let after_reset_second = presenter.present(Some(&mut buffer()));
+    let after_reset_second = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let after_reset_third = presenter.present(Some(&mut buffer()));
+    let after_reset_third = presenter.present_now(Some(&mut buffer()));
 
     // THEN
     assert_eq!(first, EMPTY);
@@ -256,11 +273,11 @@ fn trailing_bytes_after_eoi_still_decode() {
 
     // WHEN
     offer(&sender, &frame);
-    let first = presenter.present(Some(&mut buffer()));
+    let first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &frame);
-    let second = presenter.present(Some(&mut buffer()));
+    let second = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &frame);
-    let third = presenter.present(Some(&mut buffer()));
+    let third = presenter.present_now(Some(&mut buffer()));
 
     // THEN
     assert_eq!(first, EMPTY);
@@ -278,12 +295,12 @@ fn post_clear_frames_count_toward_the_gate() {
     // WHEN
     sender.clear();
     offer(&sender, &VALID_1X1_JPEG);
-    presenter.clear();
-    let first = presenter.present(Some(&mut buffer()));
+    presenter.clear(fixed_instant());
+    let first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let second = presenter.present(Some(&mut buffer()));
+    let second = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let third = presenter.present(Some(&mut buffer()));
+    let third = presenter.present_now(Some(&mut buffer()));
 
     // THEN
     assert_eq!(first, EMPTY);
@@ -299,11 +316,11 @@ fn clear_zeroes_the_last_presented_frame() {
     assert_ne!(wide_delivered[4..8], [0, 0, 0, 0]);
 
     // WHEN
-    presenter.clear();
+    presenter.clear(fixed_instant());
     let narrow_delivered = pass_gate(&mut presenter, &sender, &VALID_1X1_JPEG);
     offer(&sender, &MISSING_EOI);
     let mut dest = buffer();
-    let metadata = presenter.present(Some(&mut dest));
+    let metadata = presenter.present_now(Some(&mut dest));
 
     // THEN
     assert_eq!(metadata, FRAME);
@@ -317,18 +334,18 @@ fn clear_while_gating_resets_the_partial_streak() {
     // GIVEN
     let (mut presenter, sender) = presenter();
     offer(&sender, &VALID_1X1_JPEG);
-    let first = presenter.present(Some(&mut buffer()));
+    let first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let second = presenter.present(Some(&mut buffer()));
+    let second = presenter.present_now(Some(&mut buffer()));
 
     // WHEN
-    presenter.clear();
+    presenter.clear(fixed_instant());
     offer(&sender, &VALID_1X1_JPEG);
-    let after_clear_first = presenter.present(Some(&mut buffer()));
+    let after_clear_first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let after_clear_second = presenter.present(Some(&mut buffer()));
+    let after_clear_second = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let after_clear_third = presenter.present(Some(&mut buffer()));
+    let after_clear_third = presenter.present_now(Some(&mut buffer()));
 
     // THEN
     assert_eq!(first, EMPTY);
@@ -347,7 +364,7 @@ fn invalid_markers_after_gate_present_last_frame() {
     // WHEN
     offer(&sender, &MISSING_EOI);
     let mut dest = buffer();
-    let metadata = presenter.present(Some(&mut dest));
+    let metadata = presenter.present_now(Some(&mut dest));
 
     // THEN
     assert_eq!(metadata, FRAME);
@@ -365,7 +382,7 @@ fn header_failure_after_gate_suppresses_output() {
     // WHEN
     offer(&sender, &UNDECODABLE);
     let mut dest = buffer();
-    let metadata = presenter.present(Some(&mut dest));
+    let metadata = presenter.present_now(Some(&mut dest));
 
     // THEN
     assert_eq!(metadata, SUPPRESSED);
@@ -381,7 +398,7 @@ fn invalid_markers_after_gate_with_small_buffer_emit_empty() {
     // WHEN
     offer(&sender, &MISSING_EOI);
     let mut small = vec![SENTINEL; 1024];
-    let metadata = presenter.present(Some(&mut small));
+    let metadata = presenter.present_now(Some(&mut small));
 
     // THEN
     assert_eq!(metadata, EMPTY);
@@ -396,7 +413,7 @@ fn small_buffer_suppresses_valid_frame_without_advancing_gate() {
     // WHEN
     offer(&sender, &VALID_1X1_JPEG);
     let mut small = vec![SENTINEL; 1024];
-    let suppressed = presenter.present(Some(&mut small));
+    let suppressed = presenter.present_now(Some(&mut small));
 
     // THEN
     assert_eq!(suppressed, SUPPRESSED);
@@ -410,7 +427,7 @@ fn small_buffer_suppresses_valid_frame_without_advancing_gate() {
 
     // WHEN
     offer(&sender, &VALID_1X1_JPEG);
-    let after_gate = presenter.present(Some(&mut small));
+    let after_gate = presenter.present_now(Some(&mut small));
 
     // THEN
     assert_eq!(after_gate, SUPPRESSED);
@@ -423,18 +440,18 @@ fn unmapped_buffer_suppresses_valid_frame_without_advancing_gate() {
 
     // WHEN
     offer(&sender, &VALID_1X1_JPEG);
-    let suppressed = presenter.present(None);
+    let suppressed = presenter.present_now(None);
 
     // THEN
     assert_eq!(suppressed, SUPPRESSED);
 
     // WHEN
     offer(&sender, &VALID_1X1_JPEG);
-    let first = presenter.present(Some(&mut buffer()));
+    let first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let second = presenter.present(Some(&mut buffer()));
+    let second = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let third = presenter.present(Some(&mut buffer()));
+    let third = presenter.present_now(Some(&mut buffer()));
 
     // THEN
     assert_eq!(first, EMPTY);
@@ -449,17 +466,17 @@ fn unmapped_buffer_with_invalid_markers_resets_gate_streak() {
 
     // WHEN
     offer(&sender, &VALID_1X1_JPEG);
-    let first = presenter.present(Some(&mut buffer()));
+    let first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let second = presenter.present(Some(&mut buffer()));
+    let second = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &MISSING_SOI);
-    let invalid = presenter.present(None);
+    let invalid = presenter.present_now(None);
     offer(&sender, &VALID_1X1_JPEG);
-    let after_reset_first = presenter.present(Some(&mut buffer()));
+    let after_reset_first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let after_reset_second = presenter.present(Some(&mut buffer()));
+    let after_reset_second = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let after_reset_third = presenter.present(Some(&mut buffer()));
+    let after_reset_third = presenter.present_now(Some(&mut buffer()));
 
     // THEN
     assert_eq!(first, EMPTY);
@@ -478,11 +495,11 @@ fn unmapped_buffer_after_gate_suppresses_valid_and_empties_invalid() {
 
     // WHEN
     offer(&sender, &VALID_1X1_JPEG);
-    let valid = presenter.present(None);
+    let valid = presenter.present_now(None);
     offer(&sender, &MISSING_EOI);
-    let invalid = presenter.present(None);
+    let invalid = presenter.present_now(None);
     offer(&sender, &VALID_1X1_JPEG);
-    let still_open = presenter.present(Some(&mut buffer()));
+    let still_open = presenter.present_now(Some(&mut buffer()));
 
     // THEN
     assert_eq!(valid, SUPPRESSED);
@@ -500,7 +517,7 @@ fn newest_queued_frame_wins() {
 
     // WHEN
     let mut dest = buffer();
-    let metadata = presenter.present(Some(&mut dest));
+    let metadata = presenter.present_now(Some(&mut dest));
 
     // THEN
     assert_eq!(metadata, FRAME);
@@ -518,7 +535,7 @@ fn partial_decode_failure_after_gate_presents_last_frame() {
     // WHEN
     offer(&sender, &PARTIAL_DECODE_FAILURE_JPEG);
     let mut dest = buffer();
-    let metadata = presenter.present(Some(&mut dest));
+    let metadata = presenter.present_now(Some(&mut dest));
 
     // THEN
     assert_eq!(metadata, FRAME);
@@ -534,17 +551,17 @@ fn partial_decode_failure_resets_the_gate_streak() {
 
     // WHEN
     offer(&sender, &VALID_1X1_JPEG);
-    let first = presenter.present(Some(&mut buffer()));
+    let first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let second = presenter.present(Some(&mut buffer()));
+    let second = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &PARTIAL_DECODE_FAILURE_JPEG);
-    let partial = presenter.present(Some(&mut buffer()));
+    let partial = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let after_reset_first = presenter.present(Some(&mut buffer()));
+    let after_reset_first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let after_reset_second = presenter.present(Some(&mut buffer()));
+    let after_reset_second = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let after_reset_third = presenter.present(Some(&mut buffer()));
+    let after_reset_third = presenter.present_now(Some(&mut buffer()));
 
     // THEN
     assert_eq!(first, EMPTY);
@@ -563,7 +580,7 @@ fn no_queued_frame_after_gate_emits_empty_and_keeps_gate_open() {
 
     // WHEN
     let mut dest = buffer();
-    let metadata = presenter.present(Some(&mut dest));
+    let metadata = presenter.present_now(Some(&mut dest));
 
     // THEN
     assert_eq!(metadata, EMPTY);
@@ -571,7 +588,7 @@ fn no_queued_frame_after_gate_emits_empty_and_keeps_gate_open() {
 
     // WHEN
     offer(&sender, &VALID_1X1_JPEG);
-    let next = presenter.present(Some(&mut buffer()));
+    let next = presenter.present_now(Some(&mut buffer()));
 
     // THEN
     assert_eq!(next, FRAME);
@@ -584,12 +601,12 @@ fn empty_tick_while_gating_keeps_the_streak() {
 
     // WHEN
     offer(&sender, &VALID_1X1_JPEG);
-    let first = presenter.present(Some(&mut buffer()));
-    let empty_tick = presenter.present(Some(&mut buffer()));
+    let first = presenter.present_now(Some(&mut buffer()));
+    let empty_tick = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let after_tick_first = presenter.present(Some(&mut buffer()));
+    let after_tick_first = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let after_tick_second = presenter.present(Some(&mut buffer()));
+    let after_tick_second = presenter.present_now(Some(&mut buffer()));
 
     // THEN
     assert_eq!(first, EMPTY);
@@ -613,7 +630,7 @@ fn oversized_decoder_output_is_rejected_without_touching_the_gate() {
     // WHEN
     offer(&sender, &oversized);
     let mut dest = buffer();
-    let gated = presenter.present(Some(&mut dest));
+    let gated = presenter.present_now(Some(&mut dest));
 
     // THEN
     assert_eq!(gated, EMPTY);
@@ -623,7 +640,7 @@ fn oversized_decoder_output_is_rejected_without_touching_the_gate() {
     pass_gate(&mut presenter, &sender, &VALID_1X1_JPEG);
     offer(&sender, &oversized);
     let mut dest = buffer();
-    let after_gate = presenter.present(Some(&mut dest));
+    let after_gate = presenter.present_now(Some(&mut dest));
 
     // THEN
     assert_eq!(after_gate, SUPPRESSED);
@@ -640,15 +657,211 @@ fn unsupported_decoder_output_dimensions_never_open_the_gate() {
     // WHEN
     offer(&sender, &VALID_1X1_JPEG);
     let mut dest = buffer();
-    let first = presenter.present(Some(&mut dest));
+    let first = presenter.present_now(Some(&mut dest));
     offer(&sender, &VALID_1X1_JPEG);
-    let second = presenter.present(Some(&mut buffer()));
+    let second = presenter.present_now(Some(&mut buffer()));
     offer(&sender, &VALID_1X1_JPEG);
-    let third = presenter.present(Some(&mut buffer()));
+    let third = presenter.present_now(Some(&mut buffer()));
 
     // THEN
     assert_eq!(first, EMPTY);
     assert_eq!(second, EMPTY);
     assert_eq!(third, EMPTY);
     assert_eq!(dest, buffer());
+}
+
+#[test]
+fn inactivity_after_timeout_presents_black_and_preserves_recovery() {
+    // GIVEN
+    let (mut presenter, sender) = presenter();
+    let base = fixed_instant();
+    let delivered = pass_gate(&mut presenter, &sender, &VALID_1X1_JPEG);
+
+    // WHEN no frame arrives before the inactivity timeout
+    let mut held = buffer();
+    let before_timeout = presenter.present_at(
+        Some(&mut held),
+        base + FRAME_INACTIVITY_TIMEOUT - Duration::from_millis(1),
+    );
+
+    // THEN the previous frame stays available and no blackout is sent yet
+    assert_eq!(before_timeout, EMPTY);
+    assert_eq!(held, buffer());
+
+    // WHEN no frame arrives for the full timeout
+    let mut black = buffer();
+    let at_timeout = presenter.present_at(Some(&mut black), base + FRAME_INACTIVITY_TIMEOUT);
+
+    // THEN a black frame is delivered once
+    assert_eq!(at_timeout, FRAME);
+    assert_eq!(black, vec![0u8; FRAME_SIZE_BYTES]);
+
+    // AND later empty ticks hold the blackout instead of rewriting it
+    let mut after_black = buffer();
+    let held_black = presenter.present_at(
+        Some(&mut after_black),
+        base + FRAME_INACTIVITY_TIMEOUT + Duration::from_millis(1),
+    );
+    assert_eq!(held_black, EMPTY);
+    assert_eq!(after_black, buffer());
+
+    // WHEN a corrupt frame arrives after the blackout
+    offer(&sender, &MISSING_EOI);
+    let mut recovered = buffer();
+    let metadata = presenter.present_at(
+        Some(&mut recovered),
+        base + FRAME_INACTIVITY_TIMEOUT + Duration::from_millis(2),
+    );
+
+    // THEN decoder recovery still replicates the previous decoded frame
+    assert_eq!(metadata, FRAME);
+    let mut expected = vec![0u8; FRAME_SIZE_BYTES];
+    expected[..4].copy_from_slice(&delivered[..4]);
+    assert_eq!(recovered, expected);
+}
+
+#[test]
+fn incoming_corrupt_frames_reset_the_inactivity_timer() {
+    // GIVEN
+    let (mut presenter, sender) = presenter();
+    let base = fixed_instant();
+    pass_gate(&mut presenter, &sender, &VALID_1X1_JPEG);
+
+    // WHEN a corrupt frame arrives before the inactivity timeout
+    offer(&sender, &PARTIAL_DECODE_FAILURE_JPEG);
+    let corrupt_at = base + FRAME_INACTIVITY_TIMEOUT - Duration::from_secs(1);
+    assert_eq!(presenter.present_at(Some(&mut buffer()), corrupt_at), FRAME);
+
+    // THEN the original deadline does not black out the stream
+    let mut held = buffer();
+    let at_original_deadline =
+        presenter.present_at(Some(&mut held), base + FRAME_INACTIVITY_TIMEOUT);
+    assert_eq!(at_original_deadline, EMPTY);
+    assert_eq!(held, buffer());
+
+    // AND the timeout runs from the corrupt frame
+    let mut black = buffer();
+    let after_corrupt_timeout =
+        presenter.present_at(Some(&mut black), corrupt_at + FRAME_INACTIVITY_TIMEOUT);
+    assert_eq!(after_corrupt_timeout, FRAME);
+    assert_eq!(black, vec![0u8; FRAME_SIZE_BYTES]);
+}
+
+#[test]
+fn no_activity_before_first_frame_stays_empty() {
+    // GIVEN
+    let (mut presenter, _sender) = presenter();
+    let base = fixed_instant();
+
+    // WHEN time passes before any frame has been presented
+    let mut dest = buffer();
+    let metadata = presenter.present_at(Some(&mut dest), base + Duration::from_secs(60));
+
+    // THEN startup stays gated instead of presenting a blackout placeholder
+    assert_eq!(metadata, EMPTY);
+    assert_eq!(dest, buffer());
+}
+
+#[test]
+fn blackout_waits_for_a_full_buffer() {
+    // GIVEN
+    let (mut presenter, sender) = presenter();
+    let base = fixed_instant();
+    pass_gate(&mut presenter, &sender, &VALID_1X1_JPEG);
+
+    // WHEN the timeout elapses but the buffer is too small
+    let mut small = vec![SENTINEL; 1024];
+    let small_tick = presenter.present_at(Some(&mut small), base + FRAME_INACTIVITY_TIMEOUT);
+
+    // THEN no black frame is delivered yet and the state remains pending
+    assert_eq!(small_tick, EMPTY);
+    assert_eq!(small, vec![SENTINEL; 1024]);
+
+    // WHEN a full buffer is available on the next tick
+    let mut black = buffer();
+    let full_tick = presenter.present_at(
+        Some(&mut black),
+        base + FRAME_INACTIVITY_TIMEOUT + Duration::from_millis(1),
+    );
+
+    // THEN the black frame is delivered
+    assert_eq!(full_tick, FRAME);
+    assert_eq!(black, vec![0u8; FRAME_SIZE_BYTES]);
+}
+
+#[test]
+fn frames_before_the_gate_opens_do_not_arm_blackout() {
+    // GIVEN
+    let (mut presenter, sender) = presenter();
+    let base = fixed_instant();
+
+    // WHEN frames arrive but the first-frame gate never opens
+    offer(&sender, &VALID_1X1_JPEG);
+    assert_eq!(presenter.present_at(Some(&mut buffer()), base), EMPTY);
+    offer(&sender, &VALID_1X1_JPEG);
+    assert_eq!(presenter.present_at(Some(&mut buffer()), base), EMPTY);
+    offer(&sender, &MISSING_SOI);
+    assert_eq!(presenter.present_at(Some(&mut buffer()), base), EMPTY);
+
+    // THEN the inactivity timeout does not present a blackout placeholder
+    let mut dest = buffer();
+    let metadata = presenter.present_at(Some(&mut dest), base + FRAME_INACTIVITY_TIMEOUT);
+    assert_eq!(metadata, EMPTY);
+    assert_eq!(dest, buffer());
+}
+
+#[test]
+fn clear_restarts_the_inactivity_window() {
+    // GIVEN
+    let (mut presenter, sender) = presenter();
+    let base = fixed_instant();
+    pass_gate(&mut presenter, &sender, &VALID_1X1_JPEG);
+
+    // WHEN clear happens after a long quiet period
+    let cleared_at = base + Duration::from_secs(10);
+    presenter.clear(cleared_at);
+
+    // THEN the stale timestamp does not trigger an immediate blackout
+    let mut held = buffer();
+    let just_after_clear = presenter.present_at(
+        Some(&mut held),
+        cleared_at + FRAME_INACTIVITY_TIMEOUT - Duration::from_millis(1),
+    );
+    assert_eq!(just_after_clear, EMPTY);
+    assert_eq!(held, buffer());
+
+    // AND the timeout runs from the clear
+    let mut black = buffer();
+    let at_timeout =
+        presenter.present_at(Some(&mut black), cleared_at + FRAME_INACTIVITY_TIMEOUT);
+    assert_eq!(at_timeout, FRAME);
+    assert_eq!(black, vec![0u8; FRAME_SIZE_BYTES]);
+}
+
+#[test]
+fn header_failure_after_blackout_restores_last_decoded_frame() {
+    // GIVEN
+    let (mut presenter, sender) = presenter();
+    let base = fixed_instant();
+    let delivered = pass_gate(&mut presenter, &sender, &VALID_1X1_JPEG);
+    let mut black = buffer();
+    assert_eq!(
+        presenter.present_at(Some(&mut black), base + FRAME_INACTIVITY_TIMEOUT),
+        FRAME
+    );
+    assert_eq!(black, vec![0u8; FRAME_SIZE_BYTES]);
+
+    // WHEN a frame passes marker trimming but fails header decoding
+    offer(&sender, &UNDECODABLE);
+    let mut restored = buffer();
+    let metadata = presenter.present_at(
+        Some(&mut restored),
+        base + FRAME_INACTIVITY_TIMEOUT + Duration::from_millis(1),
+    );
+
+    // THEN the last decoded frame is presented instead of leaving black
+    assert_eq!(metadata, FRAME);
+    let mut expected = vec![0u8; FRAME_SIZE_BYTES];
+    expected[..4].copy_from_slice(&delivered[..4]);
+    assert_eq!(restored, expected);
 }

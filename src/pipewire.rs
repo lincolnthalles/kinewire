@@ -9,6 +9,7 @@
 //! USB which is pending `nusb` stable support.
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use crate::frame_delivery::{self, FrameReceiver, FrameSender};
 use pipewire as pw;
@@ -216,8 +217,9 @@ fn run_pw_thread(
 }
 
 fn process_video_frame(stream: &pw::stream::Stream, user_data: &mut UserData) {
+    let now = Instant::now();
     if user_data.clear_requested.swap(false, Ordering::AcqRel) {
-        user_data.presenter.clear();
+        user_data.presenter.clear(now);
         tracing::debug!("PW: frame buffer cleared; waiting for first valid frame");
     }
 
@@ -232,7 +234,7 @@ fn process_video_frame(stream: &pw::stream::Stream, user_data: &mut UserData) {
     }
 
     let dest = &mut datas[0];
-    let metadata = user_data.presenter.present(dest.data());
+    let metadata = user_data.presenter.present_at(dest.data(), now);
 
     let chunk = dest.chunk_mut();
     if let Some(offset) = metadata.offset {
