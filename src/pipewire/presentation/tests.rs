@@ -386,10 +386,10 @@ fn invalid_markers_after_gate_present_last_frame() {
 }
 
 #[test]
-fn header_failure_after_gate_suppresses_output() {
+fn header_failure_after_gate_presents_last_frame() {
     // GIVEN
     let (mut presenter, sender) = presenter();
-    pass_gate(&mut presenter, &sender, &VALID_1X1_JPEG);
+    let delivered = pass_gate(&mut presenter, &sender, &VALID_1X1_JPEG);
 
     // WHEN
     offer(&sender, &UNDECODABLE);
@@ -397,8 +397,10 @@ fn header_failure_after_gate_suppresses_output() {
     let metadata = presenter.present_now(Some(&mut dest));
 
     // THEN
-    assert_eq!(metadata, SUPPRESSED);
-    assert_eq!(dest, buffer());
+    assert_eq!(metadata, FRAME);
+    let mut expected = vec![0u8; FRAME_SIZE_BYTES];
+    expected[..4].copy_from_slice(&delivered[..4]);
+    assert_eq!(dest, expected);
 }
 
 #[test]
@@ -469,6 +471,46 @@ fn unmapped_buffer_suppresses_valid_frame_without_advancing_gate() {
     assert_eq!(first, EMPTY);
     assert_eq!(second, EMPTY);
     assert_eq!(third, FRAME);
+}
+
+#[test]
+fn unavailable_buffer_while_gating_resets_the_gate_streak() {
+    // GIVEN
+    let (mut presenter, sender) = presenter();
+    offer(&sender, &VALID_1X1_JPEG);
+    let first = presenter.present_now(Some(&mut buffer()));
+    offer(&sender, &VALID_1X1_JPEG);
+    let second = presenter.present_now(Some(&mut buffer()));
+
+    // WHEN a valid frame is consumed with no mapped buffer
+    offer(&sender, &VALID_1X1_JPEG);
+    let unmapped = presenter.present_now(None);
+    offer(&sender, &VALID_1X1_JPEG);
+    let after_reset_first = presenter.present_now(Some(&mut buffer()));
+    offer(&sender, &VALID_1X1_JPEG);
+    let after_reset_second = presenter.present_now(Some(&mut buffer()));
+
+    // WHEN a valid frame is consumed with too small a buffer
+    offer(&sender, &VALID_1X1_JPEG);
+    let mut small = vec![SENTINEL; 1024];
+    let undersized = presenter.present_now(Some(&mut small));
+    offer(&sender, &VALID_1X1_JPEG);
+    let after_small_first = presenter.present_now(Some(&mut buffer()));
+    offer(&sender, &VALID_1X1_JPEG);
+    let after_small_second = presenter.present_now(Some(&mut buffer()));
+    offer(&sender, &VALID_1X1_JPEG);
+    let after_small_third = presenter.present_now(Some(&mut buffer()));
+
+    // THEN both unavailable-buffer frames restart the count
+    assert_eq!(first, EMPTY);
+    assert_eq!(second, EMPTY);
+    assert_eq!(unmapped, SUPPRESSED);
+    assert_eq!(after_reset_first, EMPTY);
+    assert_eq!(after_reset_second, EMPTY);
+    assert_eq!(undersized, SUPPRESSED);
+    assert_eq!(after_small_first, EMPTY);
+    assert_eq!(after_small_second, EMPTY);
+    assert_eq!(after_small_third, FRAME);
 }
 
 #[test]
@@ -551,7 +593,7 @@ fn partial_decode_failure_after_gate_presents_last_frame() {
 
     // THEN
     assert_eq!(metadata, FRAME);
-    let mut expected = buffer();
+    let mut expected = vec![0u8; FRAME_SIZE_BYTES];
     expected[..4].copy_from_slice(&delivered[..4]);
     assert_eq!(dest, expected);
 }
@@ -628,7 +670,7 @@ fn empty_tick_while_gating_keeps_the_streak() {
 }
 
 #[test]
-fn oversized_decoder_output_is_rejected_without_touching_the_gate() {
+fn oversized_decoder_output_is_gated_then_presents_last_frame() {
     // GIVEN
     let (mut presenter, sender) = presenter();
     let mut oversized = VALID_1X1_JPEG.to_vec();
@@ -649,14 +691,16 @@ fn oversized_decoder_output_is_rejected_without_touching_the_gate() {
     assert_eq!(dest, buffer());
 
     // WHEN
-    pass_gate(&mut presenter, &sender, &VALID_1X1_JPEG);
+    let delivered = pass_gate(&mut presenter, &sender, &VALID_1X1_JPEG);
     offer(&sender, &oversized);
     let mut dest = buffer();
     let after_gate = presenter.present_now(Some(&mut dest));
 
-    // THEN
-    assert_eq!(after_gate, SUPPRESSED);
-    assert_eq!(dest, buffer());
+    // THEN the last successfully decoded frame is presented in full
+    assert_eq!(after_gate, FRAME);
+    let mut expected = vec![0u8; FRAME_SIZE_BYTES];
+    expected[..4].copy_from_slice(&delivered[..4]);
+    assert_eq!(dest, expected);
 }
 
 #[test]

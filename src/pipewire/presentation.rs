@@ -72,11 +72,11 @@ impl ChunkMetadata {
 /// consecutive frames decode successfully. After the gate opens, frames
 /// with invalid JPEG markers present the last successfully decoded frame
 /// when the destination holds a full frame, and emit an empty chunk
-/// otherwise; partially decoded frames present the last frame. A frame
-/// that fails to decode at all suppresses output for that buffer. When no
-/// frame arrives for [`FRAME_INACTIVITY_TIMEOUT`], the last presented frame
-/// is replaced once by a black frame without altering the decoded frame used
-/// for decode-failure recovery.
+/// otherwise; any other frame that fails to decode presents the last frame
+/// in a full destination.
+/// When no frame arrives for [`FRAME_INACTIVITY_TIMEOUT`], the last presented
+/// frame is replaced once by a black frame without altering the decoded
+/// frame used for decode-failure recovery.
 pub(crate) struct FramePresenter {
     frame_receiver: FrameReceiver,
     decode_options: DecoderOptions,
@@ -132,7 +132,6 @@ impl FramePresenter {
         let Some(frame) = self.frame_receiver.take_latest() else {
             return self.present_inactivity(dest, now);
         };
-        let was_blacked_out = self.blackout_active;
         self.last_frame_activity = Some(now);
         self.blackout_active = false;
 
@@ -154,6 +153,9 @@ impl FramePresenter {
 
         let Some(slice) = dest else {
             tracing::error!("PW buffer not mapped to memory! (slice is None)");
+            if self.waiting_for_valid_first_frame {
+                self.valid_first_frame_streak = 0;
+            }
             return ChunkMetadata::suppressed();
         };
         if slice.len() < FRAME_SIZE_BYTES {
@@ -162,6 +164,9 @@ impl FramePresenter {
                 slice.len(),
                 FRAME_SIZE_BYTES
             );
+            if self.waiting_for_valid_first_frame {
+                self.valid_first_frame_streak = 0;
+            }
             return ChunkMetadata::suppressed();
         }
 
@@ -192,14 +197,10 @@ impl FramePresenter {
         }
 
         match decode_result {
-            DecodeResult::Failed if was_blacked_out => {
+            DecodeResult::Failed => {
                 slice[..FRAME_SIZE_BYTES].copy_from_slice(&self.last_frame[..FRAME_SIZE_BYTES]);
-                tracing::debug!(
-                    "PW: decode failed after blackout; restoring last decoded frame"
-                );
                 ChunkMetadata::frame()
             }
-            DecodeResult::Failed => ChunkMetadata::suppressed(),
             DecodeResult::Decoded | DecodeResult::Recovered => {
                 self.has_presented_valid_frame = true;
                 tracing::trace!("PW: delivered frame ({} bytes)", FRAME_SIZE_BYTES);
@@ -281,7 +282,8 @@ impl FramePresenter {
                 Err(error) => {
                     tracing::warn!("JPEG partial decode (stream continues): {error:?}");
                     if allow_fallback {
-                        slice[..out_size].copy_from_slice(&self.last_frame[..out_size]);
+                        slice[..FRAME_SIZE_BYTES]
+                            .copy_from_slice(&self.last_frame[..FRAME_SIZE_BYTES]);
                         DecodeResult::Recovered
                     } else {
                         DecodeResult::Failed
