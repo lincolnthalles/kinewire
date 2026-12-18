@@ -87,6 +87,12 @@ On device disconnect or error the daemon SHALL wait a backoff of 3 seconds befor
 - **THEN** the daemon logs `Device session ended: <reason>. Retrying in <n>s…`
 - **AND THEN** it waits the backoff and retries
 
+#### Scenario: Failure returns to standby without demand
+
+- **WHEN** a device failure ends the color session and no client demands frames after the reconnect backoff
+- **THEN** the daemon stays in standby without reconnecting
+- **AND THEN** later client demand wakes it and retries streaming setup
+
 #### Scenario: Shutdown during reconnect backoff
 
 - **WHEN** shutdown is requested while the daemon is waiting in a reconnect backoff

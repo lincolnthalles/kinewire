@@ -45,6 +45,28 @@ If a frame fails to decode, the color stream SHALL continue ingesting and SHALL 
 - **AND THEN** no reconnect starts unless the device disconnects
 - **AND THEN** what is presented is decided by the provider (see pipewire-provider)
 
+### Requirement: Persistent color read errors end the stream
+
+The color stream SHALL retry a transient packet read error with a short backoff and SHALL end after a small bounded number of consecutive read errors. A device disconnect SHALL end the stream immediately. Ending the stream SHALL let the session follow its disconnect handling once.
+
+#### Scenario: Transient read error recovers
+
+- **WHEN** a color packet read fails transiently and a later read succeeds
+- **THEN** the color stream continues
+- **AND THEN** no disconnect sequence starts
+
+#### Scenario: Persistent read errors end the stream
+
+- **WHEN** color packet reads fail consecutively beyond the retry budget
+- **THEN** the color stream ends and the session follows its disconnect handling once
+- **AND THEN** retries wait the backoff so read-error warnings do not repeat in a tight loop
+
+#### Scenario: Device disconnects mid-stream
+
+- **WHEN** the device disconnects while color frames are streaming
+- **THEN** the color stream ends immediately
+- **AND THEN** the session follows its disconnect handling once
+
 ### Requirement: Streaming initialization errors carry context
 
 The daemon SHALL return an error identifying the initialization step that failed.

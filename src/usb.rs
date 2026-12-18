@@ -8,11 +8,11 @@
 mod transport;
 
 use crate::calibration::{Calibration, parse_color_param, parse_depth_param};
-use crate::frame_delivery::{ColorLoop, PacketSource};
+use crate::frame_delivery::{ColorLoop, PacketReadError, PacketSource};
 use crate::protocol::*;
 use anyhow::{Context, Result};
 use nusb::DeviceInfo;
-use nusb::transfer::{Buffer, Bulk, ControlOut, ControlType, In, Recipient};
+use nusb::transfer::{Buffer, Bulk, ControlOut, ControlType, In, Recipient, TransferError};
 use std::time::Duration;
 use transport::{CommandTransport, NusbCommandIoFactory};
 
@@ -62,23 +62,25 @@ impl UsbColorPacketSource {
 }
 
 impl PacketSource for UsbColorPacketSource {
-    async fn next_packet(&mut self) -> Option<Vec<u8>> {
-        let endpoint = self.endpoint()?;
+    async fn next_packet(&mut self) -> Result<Option<Vec<u8>>, PacketReadError> {
+        let Some(endpoint) = self.endpoint() else {
+            return Ok(None);
+        };
 
-        loop {
-            let comp = endpoint.next_complete().await;
-            if let Err(error) = &comp.status {
-                tracing::warn!("Color bulk read error: {}", error);
-                // Re-submit on transient errors.
-                endpoint.submit(Buffer::new(COLOR_BULK_SIZE));
-                continue;
+        let comp = endpoint.next_complete().await;
+        if let Err(error) = comp.status {
+            tracing::warn!("Color bulk read error: {}", error);
+            if error == TransferError::Disconnected {
+                return Err(PacketReadError::Fatal);
             }
-
-            let data = comp.buffer[..].to_vec();
-            // Re-queue immediately to maintain pipeline depth.
             endpoint.submit(Buffer::new(COLOR_BULK_SIZE));
-            return Some(data);
+            return Err(PacketReadError::Transient);
         }
+
+        let data = comp.buffer[..].to_vec();
+        // Re-queue immediately to maintain pipeline depth.
+        endpoint.submit(Buffer::new(COLOR_BULK_SIZE));
+        Ok(Some(data))
     }
 }
 
