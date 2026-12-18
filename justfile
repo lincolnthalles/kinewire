@@ -96,8 +96,8 @@ publish v:
     #!/usr/bin/env bash
     set -euo pipefail
 
-    VERSION="v{{ trim_start_match(v, "v") }}"
-    if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    VERSION="{{ trim_start_match(v, "v") }}"
+    if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         echo "Error: Version must be in format vMAJOR.MINOR.PATCH (e.g., v1.2.3)"
         exit 1
     fi
@@ -113,7 +113,7 @@ publish v:
         exit 1
     fi
 
-    echo "Publishing release $VERSION…"
+    echo "Publishing release v$VERSION…"
     git pull origin main
 
     echo "Running validation…"
