@@ -1,11 +1,14 @@
-use super::{ColorLoop, MAX_CONSECUTIVE_READ_ERRORS, PacketReadError, PacketSource, channel};
+use super::{
+    ColorLoop, FrameSnapshot, MAX_CONSECUTIVE_READ_ERRORS, PacketReadError, PacketSource,
+    channel,
+};
 use crate::test_support::color_packet;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll, Waker};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{Notify, watch};
 
 fn payloads(count: u8) -> Vec<Vec<u8>> {
@@ -106,13 +109,16 @@ async fn packets_flow_through_both_handoffs_to_the_latest_frame() {
 
     // THEN: the PipeWire consumer takes the newest frame
     assert_eq!(
-        pipewire_receiver.take_latest(),
-        Some(payloads(6)[5].clone())
+        pipewire_receiver.take_snapshot(),
+        FrameSnapshot {
+            frame: Some(payloads(6)[5].clone()),
+            cleared_at: None,
+        }
     );
 }
 
 #[tokio::test]
-async fn sender_evicts_oldest_frames_and_take_latest_returns_the_newest() {
+async fn sender_evicts_oldest_frames_and_snapshot_returns_the_newest() {
     // GIVEN
     let (sender, mut receiver) = channel();
 
@@ -122,12 +128,18 @@ async fn sender_evicts_oldest_frames_and_take_latest_returns_the_newest() {
     }
 
     // THEN
-    assert_eq!(receiver.take_latest(), Some(payloads(6)[5].clone()));
+    assert_eq!(
+        receiver.take_snapshot(),
+        FrameSnapshot {
+            frame: Some(payloads(6)[5].clone()),
+            cleared_at: None,
+        }
+    );
 
     // AND WHEN every sender is gone
     drop(sender);
 
-    // THEN: take_latest drained the rest
+    // THEN: the snapshot drained the rest
     assert_eq!(receiver.recv().await, None);
 }
 
@@ -175,9 +187,9 @@ fn push_after_receiver_drop_is_discarded_without_panicking() {
     let (sender, receiver) = channel();
     drop(receiver);
 
-    // WHEN / THEN: pushing and clearing with no receiver is a safe no-op
+    // WHEN / THEN: pushing and clearing with no receiver are safe
     sender.push(vec![0xFF, 0xD8, 0xFF, 0xD9]);
-    sender.clear();
+    sender.clear(Instant::now());
 }
 
 #[tokio::test]
@@ -187,11 +199,65 @@ async fn clear_discards_queued_frames() {
     sender.push(vec![0xFF, 0xD8, 0xFF, 0xD9]);
 
     // WHEN
-    sender.clear();
+    sender.clear(Instant::now());
     drop(sender);
 
     // THEN
     assert_eq!(receiver.recv().await, None);
+}
+
+#[test]
+fn clear_snapshot_reports_clear_once_and_discards_queued_frames() {
+    // GIVEN
+    let (sender, mut receiver) = channel();
+    let cleared_at = Instant::now();
+    sender.push(payloads(1)[0].clone());
+
+    // WHEN
+    sender.clear(cleared_at);
+
+    // THEN the next snapshot reports the clear and no frame
+    assert_eq!(
+        receiver.take_snapshot(),
+        FrameSnapshot {
+            frame: None,
+            cleared_at: Some(cleared_at),
+        }
+    );
+
+    // AND a later snapshot sees no pending clear
+    assert_eq!(
+        receiver.take_snapshot(),
+        FrameSnapshot {
+            frame: None,
+            cleared_at: None,
+        }
+    );
+}
+
+#[test]
+fn latest_clear_wins_and_frames_after_it_are_kept() {
+    // GIVEN
+    let (sender, mut receiver) = channel();
+    let first_clear_at = Instant::now();
+    let second_clear_at = first_clear_at + Duration::from_millis(1);
+    sender.push(payloads(3)[0].clone());
+    sender.clear(first_clear_at);
+    sender.push(payloads(3)[1].clone());
+    sender.clear(second_clear_at);
+    sender.push(payloads(3)[2].clone());
+
+    // WHEN
+    let snapshot = receiver.take_snapshot();
+
+    // THEN the latest clear wins and the frame pushed after it survives
+    assert_eq!(
+        snapshot,
+        FrameSnapshot {
+            frame: Some(payloads(3)[2].clone()),
+            cleared_at: Some(second_clear_at),
+        }
+    );
 }
 
 struct ScriptedPacketSource {

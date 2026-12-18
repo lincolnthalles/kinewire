@@ -37,8 +37,6 @@ pub struct ColorSource {
     _thread: std::thread::JoinHandle<()>,
     /// Whether any PipeWire client is actively streaming.
     active_clients: Arc<AtomicBool>,
-    /// Flag to signal the PipeWire thread to clear its frame buffer.
-    clear_requested: Arc<AtomicBool>,
 }
 
 impl ColorSource {
@@ -52,18 +50,11 @@ impl ColorSource {
         let name = node_name.to_owned();
         let active_clients = Arc::new(AtomicBool::new(false));
         let active_clients_thread = Arc::clone(&active_clients);
-        let clear_requested = Arc::new(AtomicBool::new(false));
-        let clear_requested_thread = Arc::clone(&clear_requested);
 
         let thread = std::thread::Builder::new()
             .name("pw-color".to_owned())
             .spawn(move || {
-                if let Err(e) = run_pw_thread(
-                    &name,
-                    frame_receiver,
-                    active_clients_thread,
-                    clear_requested_thread,
-                ) {
+                if let Err(e) = run_pw_thread(&name, frame_receiver, active_clients_thread) {
                     tracing::error!("PipeWire color thread exited with error: {}", e);
                 }
             })
@@ -73,7 +64,6 @@ impl ColorSource {
             frame_sender,
             _thread: thread,
             active_clients,
-            clear_requested,
         })
     }
 }
@@ -84,8 +74,7 @@ impl crate::session::FrameProvider for ColorSource {
     }
 
     fn clear_frame_buffer(&self) {
-        self.frame_sender.clear();
-        self.clear_requested.store(true, Ordering::Release);
+        self.frame_sender.clear(Instant::now());
     }
 
     fn publish_frame(&self, jpeg: Vec<u8>) {
@@ -95,18 +84,10 @@ impl crate::session::FrameProvider for ColorSource {
 
 // -- PipeWire thread --
 
-struct UserData {
-    /// Presentation state: frame handoff, first-valid-frame gate, last frame.
-    presenter: FramePresenter,
-    /// Flag to clear the frame buffer on next process
-    clear_requested: Arc<AtomicBool>,
-}
-
 fn run_pw_thread(
     node_name: &str,
     frame_receiver: FrameReceiver,
     active_clients: Arc<AtomicBool>,
-    clear_requested: Arc<AtomicBool>,
 ) -> anyhow::Result<()> {
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None)
@@ -133,10 +114,7 @@ fn run_pw_thread(
 
     let decode_options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::BGRA);
 
-    let data = UserData {
-        presenter: FramePresenter::new(frame_receiver, decode_options),
-        clear_requested,
-    };
+    let presenter = FramePresenter::new(frame_receiver, decode_options);
     let s = stream_rc.clone();
     let timer = mainloop.loop_().add_timer(move |_| {
         let driving = s.is_driving();
@@ -151,7 +129,7 @@ fn run_pw_thread(
     );
 
     let _listener = stream_rc
-        .add_local_listener_with_user_data(data)
+        .add_local_listener_with_user_data(presenter)
         .state_changed({
             let active_clients = Arc::clone(&active_clients);
             move |stream, _, old, new| {
@@ -182,8 +160,8 @@ fn run_pw_thread(
                 param.as_bytes().len()
             );
         })
-        .process(|stream, user_data| {
-            process_video_frame(stream, user_data);
+        .process(|stream, presenter| {
+            process_video_frame(stream, presenter);
         })
         .register()
         .map_err(|e| anyhow::anyhow!("PW register: {}", e))?;
@@ -216,12 +194,8 @@ fn run_pw_thread(
     Ok(())
 }
 
-fn process_video_frame(stream: &pw::stream::Stream, user_data: &mut UserData) {
+fn process_video_frame(stream: &pw::stream::Stream, presenter: &mut FramePresenter) {
     let now = Instant::now();
-    if user_data.clear_requested.swap(false, Ordering::AcqRel) {
-        user_data.presenter.clear(now);
-        tracing::debug!("PW: frame buffer cleared; waiting for first valid frame");
-    }
 
     let Some(mut buf) = stream.dequeue_buffer() else {
         tracing::trace!("PW: no free buffers");
@@ -234,7 +208,7 @@ fn process_video_frame(stream: &pw::stream::Stream, user_data: &mut UserData) {
     }
 
     let dest = &mut datas[0];
-    let metadata = user_data.presenter.present_at(dest.data(), now);
+    let metadata = presenter.present_at(dest.data(), now);
 
     let chunk = dest.chunk_mut();
     if let Some(offset) = metadata.offset {

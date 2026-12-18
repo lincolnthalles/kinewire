@@ -9,12 +9,20 @@ use std::time::{Duration, Instant};
 /// Frame provider the session lifecycle drives.
 ///
 /// The production adapter wraps the PipeWire color source; tests use an
-/// in-memory fake that records call order. `publish_frame` is non-blocking;
-/// when the consumer is behind, implementations drop the oldest queued
-/// frame so the newest frame keeps flowing.
+/// in-memory fake that records call order.
 pub trait FrameProvider {
+    /// Whether any PipeWire client is actively consuming frames.
     fn has_active_clients(&self) -> bool;
+
+    /// Discard queued frames and reset retained presentation state, recording
+    /// a clear point at the current time. When this returns, no frame queued
+    /// before the call remains deliverable; a frame already being presented by
+    /// the consumer may finish. The presenter applies the reset before its
+    /// next presentation, and the inactivity window restarts at the clear time.
     fn clear_frame_buffer(&self);
+
+    /// Offer a completed JPEG frame. Non-blocking; when the consumer is
+    /// behind, implementations keep the newest frame and discard older ones.
     fn publish_frame(&self, jpeg: Vec<u8>);
 }
 
