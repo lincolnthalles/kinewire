@@ -107,22 +107,25 @@ This project is feature-complete.
 
 The main goal was to use the Kinect 2 as a webcam on Linux without having to fix kernel modules that break from time to time with system updates, and also to remove the overhead of running ffmpeg nonstop.
 
-There is room for improvement, like supporting the IR camera (requires [nusb supporting isochronous transfers](https://github.com/kevinmehall/nusb/issues?q=isochronous%20transfers)) and making it work with camera apps, but those are low-priority.
+There is room for improvement, like supporting the IR camera (requires [nusb supporting isochronous transfers](https://github.com/kevinmehall/nusb/issues?q=isochronous%20transfers)), but this is low-priority.
 
 ## Acknowledgements
 
 This project is based on the following discussions and source codes:
 
-- [Analyzing Kinect 2 ISO data](https://groups.google.com/g/openkinect/c/8Aa8ab3aAs4)
-- [libfreenect2](https://github.com/OpenKinect/libfreenect2)
-- [yoshimoto/gspca-kinect2](https://github.com/yoshimoto/gspca-kinect2)
-- [grandchild/gspca-kinect2](https://github.com/grandchild/gspca-kinect2)
-- [jm2/gspca-kinect2](https://github.com/jm2/gspca-kinect2)
+```mermaid
+flowchart TD
+    iso["Analyzing Kinect 2 ISO data"]
+    libfreenect2["libfreenect2"]
+    yoshimoto["yoshimoto/gspca-kinect2"]
+    grandchild["grandchild/gspca-kinect2"]
+    jm2["jm2/gspca-kinect2"]
 
-```text
-├─ Analyzing Kinect 2 ISO data
-├─ libfreenect2
-└─ yoshimoto/gspca-kinect2
-   └── grandchild/gspca-kinect2
-       └── jm2/gspca-kinect2
+    yoshimoto --> grandchild --> jm2
+
+    click iso href "https://groups.google.com/g/openkinect/c/8Aa8ab3aAs4" "Analyzing Kinect 2 ISO data"
+    click libfreenect2 href "https://github.com/OpenKinect/libfreenect2" "libfreenect2"
+    click yoshimoto href "https://github.com/yoshimoto/gspca-kinect2" "yoshimoto/gspca-kinect2"
+    click grandchild href "https://github.com/grandchild/gspca-kinect2" "grandchild/gspca-kinect2"
+    click jm2 href "https://github.com/jm2/gspca-kinect2" "jm2/gspca-kinect2"
 ```
