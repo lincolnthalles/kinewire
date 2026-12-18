@@ -75,7 +75,7 @@ fn read_f32(buf: &[u8], offset: &mut usize) -> f32 {
 // --
 
 pub fn parse_color_param(buf: &[u8]) -> anyhow::Result<ColorCameraParam> {
-    // 1 u8 (table_id) + 26 f32s (4 bytes each) = 105 bytes.
+    // Reply buffers carry 105 bytes; the fields below consume the first 101 (1 u8 + 25 f32s).
     if buf.len() < 105 {
         anyhow::bail!("color param too short: {} bytes", buf.len());
     }
