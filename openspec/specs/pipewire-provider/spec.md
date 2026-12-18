@@ -35,11 +35,16 @@ The daemon SHALL deliver decoded frames to PipeWire clients with metadata that m
 - **WHEN** the stream transitions `Paused -> Streaming`
 - **THEN** the daemon delivers decoded frame bytes with chunk metadata (`offset`, `stride`, `size`) matching the frame
 
+#### Scenario: Frame Timestamps Advance While Streaming
+
+- **WHEN** the provider presents frames continuously to a connected client
+- **THEN** successive presented frames carry increasing presentation timestamps
+
 ### Requirement PW-4: Frame Pacing
 
 The daemon SHALL pace frame delivery at approximately the camera framerate while clients are connected.
 
-#### Scenario: Process Triggering
+#### Scenario: Frames Delivered While Client Connected
 
 - **WHEN** a client is connected
 - **THEN** frames are delivered at approximately 30 fps
@@ -72,7 +77,7 @@ The provider SHALL treat the stream as active while at least one client is consu
 #### Scenario: Last client disconnects
 
 - **WHEN** no clients remain
-- **THEN** the stream is inactive
+- **THEN** the provider reports inactive (see session-lifecycle for standby timing)
 
 ### Requirement PW-7: Provider Availability During Device Standby
 
