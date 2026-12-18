@@ -76,10 +76,4 @@ impl ColorParser {
 
         None
     }
-
-    /// Drop any partially assembled frame and reset to unsynced state.
-    pub fn reset(&mut self) {
-        self.frame_buf.clear();
-        self.in_frame = false;
-    }
 }
