@@ -332,13 +332,14 @@ impl FramePresenter {
 
             if decode_res.is_err() {
                 if allow_fallback {
-                    slice[..out_size].copy_from_slice(&self.last_frame[..out_size]);
+                    slice[..FRAME_SIZE_BYTES]
+                        .copy_from_slice(&self.last_frame[..FRAME_SIZE_BYTES]);
                     DecodeResult::Recovered
                 } else {
                     DecodeResult::Failed
                 }
             } else {
-                self.last_frame[..out_size].copy_from_slice(&slice[..out_size]);
+                self.last_frame[..FRAME_SIZE_BYTES].copy_from_slice(&slice[..FRAME_SIZE_BYTES]);
                 DecodeResult::Decoded
             }
         }
