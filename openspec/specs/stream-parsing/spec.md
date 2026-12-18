@@ -29,6 +29,13 @@ The color parser MUST finalize a frame on short-packet boundary.
 
 Parsers MUST drop invalid fragments and recover on subsequent valid boundaries.
 
+#### Scenario: Missed Color Frame End
+
+- **WHEN** parser is assembling a frame and a packet with header magic `0x42424242` arrives
+- **THEN** the parser discards the partially assembled frame without emitting it
+- **AND THEN** if that packet is shorter than `0x8000`, it emits that packet's payload as one complete frame
+- **AND THEN** if that packet is full-size, it continues assembling the new frame from following packets.
+
 #### Scenario: Bad Color Magic
 
 - **WHEN** color header magic is invalid

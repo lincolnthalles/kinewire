@@ -36,20 +36,19 @@ impl ColorParser {
         if self.in_frame {
             // Check if we lost the short packet from the previous frame.
             // If this packet contains the magic header, it's the start of a new frame.
-            if pkt.len() >= 8 {
-                let magic = u32::from_le_bytes(pkt[4..8].try_into().unwrap());
-                if magic == COLOR_MAGIC {
-                    tracing::warn!(
-                        "color: missed frame end, dropping previous frame and starting new"
-                    );
-                    self.frames_dropped += 1;
-                    self.frame_buf.clear();
-                    self.frame_buf.extend_from_slice(&pkt[8..]);
-                    self.in_frame = true;
-                    return None;
-                }
+            let starts_new_frame = pkt.len() >= 8
+                && u32::from_le_bytes(pkt[4..8].try_into().unwrap()) == COLOR_MAGIC;
+            if starts_new_frame {
+                tracing::warn!(
+                    "color: missed frame end, dropping previous frame and starting new"
+                );
+                self.frames_dropped += 1;
+                self.frame_buf.clear();
+                self.frame_buf.extend_from_slice(&pkt[8..]);
+                self.in_frame = true;
+            } else {
+                self.frame_buf.extend_from_slice(pkt);
             }
-            self.frame_buf.extend_from_slice(pkt);
         } else {
             // Validate header magic at the start of a new frame.
             if pkt.len() < 8 {
