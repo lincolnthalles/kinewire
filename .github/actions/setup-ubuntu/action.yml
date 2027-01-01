@@ -22,7 +22,7 @@ runs:
         echo "version=${version_id}" >> "$GITHUB_OUTPUT"
 
     - name: Install platform dependencies
-      uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9
+      uses: awalsh128/cache-apt-pkgs-action@54581a8d1a80cd2e5c3a14980b06d1d12531a9a0
       with:
         version: ${{ steps.distro.outputs.version }}
         packages: >-
